@@ -1,0 +1,18 @@
+# RayTuned built-in list of factory ROM fingerprints.
+# Format: romId,sha256 (64 hex, whole ROM),trust,description
+#   trust = verified (checked by RayTuned) or community (shared online, checksums pass, not proven untouched)
+# Fingerprints only. Never put ROM files in this app.
+#
+# 2015-2018 Subaru WRX (FA20DIT, Hitachi 2 MB): community uploads (RomRaider forum / GitHub), checksums verified.
+# 2019-2021 WRX (2.5 MB): none yet.
+romId,sha256,trust,description
+LF75200S,f7b287e0f14d57d84361b973caa4b5372c92e7bd9fe3f92ebb0d43fb14601620,community,WRX 2015 USDM WRX
+LF75300H,040ad347265e213e6da755d51d0f45e1af2370697acdeddc5b3ac5dc3b15f06c,community,WRX 2016 USDM / Canada WRX 6MT
+LF75300S,e3e1b983720688bfda885b1567d8f69019335c13c652e29f71a11302c756df6d,community,WRX 2015 USDM WRX 6MT
+LF79002P,edc4752ef31f85c7414b239935b52d5da42a6580cbcd523dcea09dc739a2d049,community,WRX 2017 WRX 6MT
+LF79100P,14fcf9d39813550629cc4a468b540d74dc9f94c6bb96f9acb9128b2ce8292590,community,WRX 2017 USDM WRX 6MT
+LF9C001P,db115b7e6416de435ab8c9b6911912c393deb6d17ca83cfa50f1d3420c30b045,community,WRX 2018 USDM WRX 6MT
+LF9C100P,a8774543cd8be2eda80a37bca5c00c97f4bc2a2bd770c02059f46b6239825a64,community,WRX 2018 USDM WRX 6MT
+LV9N100B,9ac2febdf4fbeb665291c4b158598b0eaafff47e389dd3bed474e28173396ea1,community,WRX 2015 JDM WRX S4 (CVT)
+LV9N101C,c753547ece5bac52490a2794a3b9f679803f58bc13d634c1aabd0ee42f942803,community,WRX 2015 USDM WRX (early software)
+LV9N101F,fcb14e37a91a287c1f6fda6bc9584923dc7b28aa81ca8ab173f56c4243fb2905,community,WRX 2015 WRX  Chile

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Single-color Apex RT monogram for Android 13+ themed icons (inside the 66dp safe zone). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left stem of R -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M28,67 L34.5,47.5 L42.5,47.5 L36,67 Z" />
+    <!-- Top bar, loop, and leg of R -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M31.5,41 L51,41 C56.5,41 59,44 57.5,49 C56.2,53 53,55.5 48.2,56.5 L53.5,67 L45.5,67 L40.5,56.5 L42.5,50.5 L48.5,50.5 C50.5,50.5 51.3,49.5 51.7,48.3 C52,47 51.3,46.2 49.4,46.2 L35,46.2 Z" />
+    <!-- Top bar & stem of T -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M59,41 L82,41 L80,46.5 L71.2,46.5 L64.5,67 L56.8,67 L63.5,46.5 L57.2,46.5 Z" />
+    <!-- Dynamic motorsport speed slash -->
+    <path
+        android:pathData="M40,72 L76,36"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round" />
+</vector>

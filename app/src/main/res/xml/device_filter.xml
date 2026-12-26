@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tactrix OpenPort 2.0 (beta): USB vendor 0x0403, product 0xCC4C -->
+    <usb-device vendor-id="1027" product-id="52300" />
+    <!-- CANable USB CAN adapter (slcan firmware): 0x16D0 / 0x117E -->
+    <usb-device vendor-id="5840" product-id="4478" />
+    <!-- OBDX Pro VX (USB, beta): STM32 virtual COM port, 0x0483 / 0x5740 -->
+    <usb-device vendor-id="1155" product-id="22336" />
+</resources>

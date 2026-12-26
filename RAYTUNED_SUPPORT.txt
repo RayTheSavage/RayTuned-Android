@@ -1,0 +1,120 @@
+================================================================================
+                         RAYTUNED - SUPPORT OVERVIEW
+================================================================================
+
+RayTuned is an Android performance logging, diagnostics, virtual dyno, drag
+timer, and ECU tuning app built specifically for Subaru vehicles (including the
+Subaru-built Scion FR-S / Toyota 86 / GR86).
+
+
+--------------------------------------------------------------------------------
+1. SUPPORTED VEHICLES & CAPABILITIES
+--------------------------------------------------------------------------------
+
+Vehicle                          Engine / ECU             Logging    ROM Read    ROM Write / Recovery
+-----------------------------------------------------------------------------------------------------
+2015-2018 Subaru WRX (VA)        FA20DIT 2.0T             SUBUDS     Yes         Yes (USB)
+  6MT & CVT / JDM S4             Hitachi SH72543R 2.0MB   (0x2A+22)  (USB & BT)  + Checksum + Recovery
+
+2019-2021 Subaru WRX (VA)        FA20DIT 2.0T             SUBUDS     Yes         Yes (USB)
+  6MT & CVT / JDM S4             Hitachi SH72544R 2.5MB   (0x2A+22)  (USB & BT)  + Checksum + Recovery
+
+2014-2018 Subaru Forester XT     FA20DIT 2.0T             SUBUDS     Yes         Yes (USB)
+  (SJ)                           Hitachi SH72543R 2.0MB   (0x2A+22)  (USB & BT)  + Checksum + Recovery
+
+2015-2020 Subaru Levorg (VM)     FB16DIT / FA20DIT        SUBUDS     Yes         Yes (USB)
+  (JDM / AUDM / EDM)             Hitachi SH7254x 2/2.5MB  (0x2A+22)  (USB & BT)  + Checksum + Recovery
+
+2013-2020 BRZ / FR-S / GT86      FA20D 2.0L NA            SUBUDS /   Yes         Yes (USB)
+  (ZC / ZN, Gen 1)               Denso SH72531 1.25MB     OBD-II     (USB & BT)  + Checksum + OBK Recovery
+
+2015-2021 Subaru WRX STI (VA)    EJ257 2.5T               OBD-II     No          No
+                                 Denso SH7058 1.0MB
+
+2022+ Subaru WRX (VB)            FA24DIT 2.4T             SUBUDS +   In Dev      No
+                                 Renesas RH850 4.0MB      Mode 22
+
+2022+ BRZ / Toyota GR86          FA24D 2.4L NA            OBD-II     No          No
+  (ZD / ZN, Gen 2)               Denso 4.0MB
+
+Other Subarus (Forester NA,      Various                  OBD-II     No          No
+  Outback, Impreza, Legacy, XV)
+
+* 2013-2020 BRZ / FR-S / GT86 ROM Read, Write, and OBK Recovery use the ECU's
+  onboard Denso CAN bootloader (no external kernel file required) with
+  automatic payload encryption/decryption and checksum correction.
+
+
+--------------------------------------------------------------------------------
+2. SUPPORTED ADAPTERS
+--------------------------------------------------------------------------------
+
+- OBDX Pro VX (USB - Native DVI)
+    * Hybrid UDS 0x2A + 0x22 fast logging
+    * Fast 3.98 KB ROM Read (single-pass, checksum-verified)
+    * ROM Write & Boot-Loop Recovery (Hitachi SH72543R / SH72544R)
+    * Read & Clear Trouble Codes (DTCs)
+
+- OBDX Pro VX (Bluetooth - Native DVI)
+    * Hybrid UDS 0x2A + 0x22 fast logging
+    * Fast 3.98 KB ROM Read (~6-7 min for 2.5 MB WRX ROM)
+    * Read & Clear Trouble Codes (DTCs)
+    * ROM Write disabled over Bluetooth for safety (wired USB required)
+
+- Tactrix OpenPort 2.0 (USB)
+    * SUBUDS & OBD-II logging
+    * ROM Read, ROM Write & Boot-Loop Recovery (Hitachi SH72543R / SH72544R)
+    * Read & Clear Trouble Codes (DTCs)
+
+- Standard ELM327 Bluetooth Adapters
+    * Standard OBD-II / single-frame logging & DTCs only (no ROM Read/Write)
+
+
+--------------------------------------------------------------------------------
+3. LIVE COCKPIT & DATA LOGGING
+--------------------------------------------------------------------------------
+
+- Fast Connect (~2.4 seconds on 2015-2021 WRX over Bluetooth)
+- Hybrid UDS 0x2A (100 Hz CAN stream, 10 ms resolution) + 50 ms 0x22 overflow
+  polling with automatic duplicate-frame filtering (clean CSVs, true unique Hz)
+- 23-channel Pro Tuner default layout (turbo defaults on WRX/FXT/Levorg;
+  NA-specific defaults on BRZ/FR-S/86)
+- Accessport-style OLED gauges (2-Col, 3-Col, Big-6) with live Min/Max peak
+  hold + one-tap Reset, plus knock/DAM/boost/coolant alert colors
+- One-tap GitHub SUBUDS Definition Updater (Jengacat DIT + H4NA repos)
+- CSV logging & sharing, interactive Log Chart, automated Log Check, and
+  MAF Scaling Assist
+
+
+--------------------------------------------------------------------------------
+4. ECU ROM READ, IMPORT, FLASH & RECOVERY
+--------------------------------------------------------------------------------
+
+- Import Tune (.bin): Import emailed tunes straight from Downloads/Drive with
+  plaintext/size/encryption/CalID/checksum validation (never overwrites backups)
+- ROM Labels, Notes & Auto-VIN Grouping: Stored in a separate sidecar file
+  (never modifies .bin bytes), with VIN-mismatch warning before flashing
+- Automatic Checksum Fix & Marker Verification before every Write & Recovery
+  Flash, plus post-write ECU hardware checksum check (0x0202)
+- Live Battery Voltage Pre-Flash Warning inside Write & Recovery confirmation
+  dialogs (green >= 12.0V, amber < 12.0V, red < 11.5V)
+- Post-Flash Key-Cycle Popup with ignition-cycle instructions
+- On-the-fly Launch Control RPM adjustment in RAM (15-21 manual WRX ROMs:
+  Kind A single-value confirmed on 2020 WRX + Kind B per-map beta, 50 RPM
+  steps, no reflash required)
+- Read-only Flex Fuel / Ethanol Content telemetry & 6 SUBUDS logging channels
+  (beta, 15-21 manual WRX ROMs with Flex Fuel enabled)
+- FastECU-compatible bench + automatic in-car module quieting/waking &
+  Boot-Loop Recovery Flash
+
+
+--------------------------------------------------------------------------------
+5. PERFORMANCE & DIAGNOSTICS
+--------------------------------------------------------------------------------
+
+- Virtual Dyno: Physics-based road dyno (SAE J1349 correction, 5,252 RPM
+  crossover, presets for VA WRX, VB WRX, VA STI, Forester XT, Gen1/Gen2 BRZ/86,
+  DBW Accelerator Pedal + Throttle Position WOT pull detection, CSV import,
+  before/after overlay, shareable dyno slip)
+- Drag Timer: GPS + OBD run timer (0-60 mph, 1/8 mile, 1/4 mile, 60-130 mph)
+- Diagnostics (Codes Tab): Read & clear active/pending/permanent DTCs

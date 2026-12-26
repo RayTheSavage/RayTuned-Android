@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path name="logs" path="logs/" />
+    <external-files-path name="codes" path="codes/" />
+    <external-files-path name="roms" path="roms/" />
+    <external-files-path name="romlogs" path="romlogs/" />
+</paths>

@@ -1,0 +1,17 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.kotlin/
+
+# Never commit ROMs (RayTuned ships fingerprints only)
+*.bin
+*.hex
+*.rom
+
+# Definitions aren't tracked in git: the app fetches them itself ("Download latest", Tune tab).
+parked/website-defs/
+

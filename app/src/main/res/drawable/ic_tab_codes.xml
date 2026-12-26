@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Codes tab icon: classic Check Engine diagnostic outline. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Valve cover cap -->
+    <path
+        android:pathData="M8.5,5.5 L14.5,5.5 M11.5,5.5 L11.5,8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round" />
+    <!-- Engine block silhouette -->
+    <path
+        android:pathData="M6,9.5 L8,8 L15,8 L16.5,10 L19.5,10 L19.5,16.5 L16.5,16.5 L15,18.5 L8,18.5 L6.5,16.5 L6,16.5 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.0"
+        android:strokeLineJoin="round" />
+    <!-- Front pulley / intake stub -->
+    <path
+        android:pathData="M3,10.5 L3,16 M3,13.2 L6,13.2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round" />
+    <!-- Exclamation alert inside block -->
+    <path
+        android:pathData="M11.5,11.2 L11.5,14.1"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M11.5,16.2 m-0.9,0 a0.9,0.9 0 1,0 1.8,0 a0.9,0.9 0 1,0 -1.8,0"
+        android:fillColor="#FFFFFFFF" />
+</vector>
