@@ -1,8 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.isFile) f.inputStream().use(::load)
+}
+val releaseStoreFile = localProps.getProperty("raytuned.storeFile")?.let(::file)?.takeIf { it.isFile }
 
 android {
     namespace = "com.raytunes"
@@ -12,13 +20,27 @@ android {
         applicationId = "com.raytunes"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.1.2"
+        versionCode = 3
+        versionName = "1.0.0-beta"
+    }
+
+    signingConfigs {
+        if (releaseStoreFile != null) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = localProps.getProperty("raytuned.storePassword")
+                keyAlias = localProps.getProperty("raytuned.keyAlias")
+                keyPassword = localProps.getProperty("raytuned.keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (releaseStoreFile != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
