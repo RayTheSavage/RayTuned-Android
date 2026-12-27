@@ -183,6 +183,19 @@ class HitachiBootloaderReaderTest {
     }
 
     @Test
+    fun aRecognisedTwoAndAHalfMbCarRefusedAt2MbIsAnErrorNotA2MbRom() = runBlocking {
+        // The default VIN is a 2020 WRX (SH72544R, 2.5 MB): a refusal at 0x200000 is a failed read, whatever the checksum says.
+        val session = EcuSession(FakeHitachi(validWrx2MbRom(), calId = "LF75301K", ecuId = "A669B07007"))
+        session.connect()
+        try {
+            HitachiBootloaderReader.read(session)
+            fail("a recognised 2.5 MB car must not accept a 2 MB read")
+        } catch (e: RomReadException) {
+            assertTrue(e.address!! <= 0x200000)
+        }
+    }
+
+    @Test
     fun blankVinTwoAndAHalfMbEcuStillReadsTwoAndAHalfMb() = runBlocking {
         val rom = validWrx25MbRom()
         val session = EcuSession(FakeHitachi(rom, vin = "00000000000000000", ecuId = "A669B07007"))

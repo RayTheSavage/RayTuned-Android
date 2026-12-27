@@ -69,12 +69,15 @@ object HitachiBootloaderReader {
             throw RomReadException("Couldn't unlock this ECU to read it: ${e.message}")
         }
 
-        val size = minOf(romSize(session.info?.vehicle?.platform, session.info?.vehicle?.year), maxLength)
+        val platform = session.info?.vehicle?.platform
+        val size = minOf(romSize(platform, session.info?.vehicle?.year), maxLength)
         val rom = ByteArray(size)
         // An unrecognised car (a blank VIN, say) is read as 2.5 MB, but it may be a 2 MB SH72543R. Blocks
-        // never cross 0x200000, so such an ECU refuses only the read past its end (handled below).
+        // never cross 0x200000, so such an ECU refuses only the read past its end (handled below). A car
+        // the VIN identifies has a known size, so a refusal there stays an error.
         val twoMb = RomLayouts.FA20DIT_HITACHI_2MB
-        val mayEndAt2Mb = size > twoMb.size
+        val sizeIsAGuess = platform == null || platform == Platform.UNKNOWN || platform == Platform.OTHER_SUBARU
+        val mayEndAt2Mb = sizeIsAGuess && size > twoMb.size
         var blockSize = BLOCK
         fun blockLength(at: Int) = minOf(blockSize, size - at, if (mayEndAt2Mb && at < twoMb.size) twoMb.size - at else Int.MAX_VALUE)
         var a = 0
