@@ -84,7 +84,8 @@ object VehicleDetector {
     )
 
     fun detect(vin: String?): Vehicle {
-        if (vin == null || vin.length != 17) return Vehicle(Platform.UNKNOWN, null, "Unknown vehicle")
+        // Some ECUs report a VIN of zeros: that names no car, so it must not read as a non-Subaru one.
+        if (vin == null || vin.length != 17 || vin.all { it == '0' }) return Vehicle(Platform.UNKNOWN, null, "Unknown vehicle")
         val v = vin.uppercase()
         val year = YEARS[v[9]]
         val y = year?.let { "$it " } ?: ""

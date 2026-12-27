@@ -35,6 +35,9 @@ class HitachiBootloaderReaderTest {
         val rom: ByteArray,
         val calId: String = "LF9G100T",
         val maxReadBlock: Int = Int.MAX_VALUE,
+        val vin: String = "JF1VA1C63L9825173",
+        /** UDS ECU ID (22 F182) as 10 hex digits, or null to refuse it. */
+        val ecuId: String? = null,
     ) : EcuLink {
         override val displayName = "fake hitachi"
         override val wired = true
@@ -57,9 +60,14 @@ class HitachiBootloaderReaderTest {
             return when (payload.u(0)) {
                 0x01 -> if (payload.size == 2 && payload.u(1) == 0x00) byteArrayOf(0x41, 0x00, 0x18, 0, 0, 0) else neg(0x01, 0x12)
                 0x09 -> when (payload.u(1)) {
-                    0x02 -> byteArrayOf(0x49, 0x02, 0x01) + "JF1VA1C63L9825173".toByteArray(Charsets.US_ASCII).toList()
+                    0x02 -> byteArrayOf(0x49, 0x02, 0x01) + vin.toByteArray(Charsets.US_ASCII).toList()
                     0x04 -> byteArrayOf(0x49, 0x04, 0x01) + calId.toByteArray(Charsets.US_ASCII).toList()
                     else -> neg(0x09, 0x12)
+                }
+                0x22 -> if (ecuId != null && payload.size == 3 && payload.u(1) == 0xF1 && payload.u(2) == 0x82) {
+                    byteArrayOf(0x62, 0xF1.toByte(), 0x82.toByte()) + ecuId.chunked(2).map { it.toInt(16).toByte() }
+                } else {
+                    neg(0x22, 0x31)
                 }
                 0xBF, 0xA0, 0xA8 -> throw IsoTpException("No response from ECU (timeout)") // the real-car symptom
                 0x10 -> { extended = payload.u(1) == 0x03; if (!extended) unlockedLevel = null; byteArrayOf(0x50, payload[1]) }
@@ -148,6 +156,53 @@ class HitachiBootloaderReaderTest {
         layout.checksum.fix(rom)
         assertTrue(layout.checksum.isValid(rom))
         return rom
+    }
+
+    private fun validWrx2MbRom(): ByteArray {
+        val layout = com.raytunes.rom.RomLayouts.FA20DIT_HITACHI_2MB
+        val rom = fakeRom(layout.size)
+        fun word(at: Int, v: Int) { rom[at] = (v shr 8).toByte(); rom[at + 1] = v.toByte() }
+        word(0x6000, 0x5555); word(0x1FFFF2, 0xAAAA); word(0x1FFFE0, 0x5AA5); word(0x1FFFE2, 0x5AA5); word(0x6010, 0x1234); word(0x006C, 0x1234)
+        layout.checksum.fix(rom)
+        assertTrue(layout.checksum.isValid(rom))
+        return rom
+    }
+
+    @Test
+    fun blankVinTwoMbEcuReadsExactlyItsTwoMbInOnePass() = runBlocking {
+        // A 2016 WRX (LF75301K, SH72543R) whose ECU reports a VIN of zeros: the fake refuses any read past 0x200000.
+        val rom = validWrx2MbRom()
+        val session = EcuSession(FakeHitachi(rom, calId = "LF75301K", vin = "00000000000000000", ecuId = "A669B07007"))
+        session.connect()
+        val steps = mutableSetOf<String>()
+        val backup = HitachiBootloaderReader.backup(session, onProgress = { label, _ -> steps += label })
+        assertEquals(0x200000, backup.rom.size)
+        assertArrayEquals(rom, backup.rom)
+        assertNull(backup.stoppedAt)
+        assertEquals(setOf("Reading ROM"), steps)
+    }
+
+    @Test
+    fun blankVinTwoAndAHalfMbEcuStillReadsTwoAndAHalfMb() = runBlocking {
+        val rom = validWrx25MbRom()
+        val session = EcuSession(FakeHitachi(rom, vin = "00000000000000000", ecuId = "A669B07007"))
+        session.connect()
+        val backup = HitachiBootloaderReader.backup(session)
+        assertEquals(0x280000, backup.rom.size)
+        assertArrayEquals(rom, backup.rom)
+    }
+
+    @Test
+    fun blankVinTwoMbReadWithABadChecksumIsNotTakenAsComplete() = runBlocking {
+        val rom = validWrx2MbRom().also { it[0x50000] = (it[0x50000] + 1).toByte() }
+        val session = EcuSession(FakeHitachi(rom, calId = "LF75301K", vin = "00000000000000000", ecuId = "A669B07007"))
+        session.connect()
+        try {
+            HitachiBootloaderReader.read(session)
+            fail("a 2 MB read that fails its checksum must not pass as a whole ROM")
+        } catch (e: RomReadException) {
+            assertEquals(0x200000, e.address)
+        }
     }
 
     @Test

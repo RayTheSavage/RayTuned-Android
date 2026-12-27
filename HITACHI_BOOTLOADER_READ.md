@@ -89,7 +89,10 @@ and only falls back to this when `RomReader` reports the SSM read was refused ou
    length, addressBytes = 4, lengthBytes = 2)` — wire format `23 24 00 <addr hi> <addr mid>
    <addr lo> <len hi> <len lo>`, matching FastECU's `23 24 00 ...` exactly. Default block
    size is 1024 bytes; address 0 upward until the platform's ROM size
-   (`RomLayouts.FA20DIT_HITACHI_2MB`/`_2_5MB`, picked from the detected `Platform`).
+   (`RomLayouts.FA20DIT_HITACHI_2MB`/`_2_5MB`, picked from the detected `Platform`). A car
+   that isn't recognised (a blank or all-zero VIN) is read as 2.5 MB, with no block crossing
+   `0x200000`; if the ECU refuses the read right at `0x200000` and the first 2 MB pass the
+   2 MB checksum, it is a 2 MB SH72543R and the read ends there.
 4. **`DiagnosticSessionControl` (`0x10 0x01`)** — back to the default session, always (a
    `finally` block), whether the read finished or failed.
 
@@ -124,9 +127,9 @@ real car over Bluetooth.
   sequence above has worked without them on the one real ECU this has been tried against —
   if a different ECU ever refuses the session/SecurityAccess step outright, these are the
   first thing to try adding back.
-- Only confirmed against a 2.5 MB SH72544R (2019-2021). The 2 MB SH72543R (2015-2018) path
-  uses the same code and the same class in FastECU's source, but hasn't been tried on real
-  2 MB hardware yet.
+- Confirmed on a 2.5 MB SH72544R (2019-2021), and on one 2 MB ECU that reports an all-zero
+  VIN (read through the 2 MB fallback above). A 2 MB SH72543R that the VIN does identify
+  hasn't been tried on real hardware yet.
 - `SMALL_BLOCK` (128) and the 2-second keep-alive interval are tuned against one real
   Bluetooth link (OBDX Pro VX). A wired cable may not need either, but there's no reason to
   special-case it: both are cheap when nothing is actually going wrong.
