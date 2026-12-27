@@ -42,6 +42,8 @@ import com.raytunes.rom.RomImporter
 import com.raytunes.rom.RomMetadata
 import com.raytunes.rom.RomMetadataStore
 import com.raytunes.params.LoggingLayout
+import com.raytunes.params.EcuIdTable
+import com.raytunes.params.EcuMatch
 import com.raytunes.params.SubUdsDefinitions
 import com.raytunes.params.SubUdsParam
 import com.raytunes.params.SubUdsStore
@@ -50,6 +52,7 @@ import com.raytunes.protocol.FlexFuel
 import com.raytunes.protocol.FlexFuelParams
 import com.raytunes.protocol.LaunchControlKind
 import com.raytunes.protocol.LaunchRpm
+import com.raytunes.protocol.LaunchRpmBrz
 import com.raytunes.protocol.LaunchRpmMaps
 import com.raytunes.protocol.Obd2
 import com.raytunes.rom.Ssm4Cipher
@@ -252,6 +255,7 @@ data class UiState(
     val mafAssist: MafAssistState = MafAssistState(),
     val toast: String? = null,
     val ecuInfo: EcuInfo? = null,
+    val ecuMatch: EcuMatch? = null,
     val available: List<Parameter> = emptyList(),
     /** Values shown on the Live screen (and logged), in the user's chosen order. */
     val selectedOrder: List<String> = emptyList(),
@@ -299,14 +303,18 @@ data class LaunchControlState(
     val error: Boolean = false,
 )
 
-/** Read-only Flex Fuel telemetry state (only populated when `00 03 30..35` passed detection). */
+/** Read-only Flex Fuel telemetry state (only populated when flex fuel passed detection). */
 data class FlexFuelState(
     val supported: Boolean = false,
     val reading: FlexFuel.Reading? = null,
     val engineRunning: Boolean = false,
     /** True only after status 2 (sensor lost) persists >= 2 seconds to ignore brief CAN box restarts. */
     val lostWarningActive: Boolean = false,
+    /** True on BRZ / FR-S / 86 (last byte is CAN box heard 0/1 instead of turbo CAN slot 0..3). */
+    val isBrz: Boolean = false,
 )
+
+private data class Quad4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -445,7 +453,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     st.selectedOrder.ifEmpty { loadSavedOrder() },
                     st.ecuInfo?.vehicle?.platform,
                 )
-                st.copy(available = available, selectedOrder = kept)
+                st.copy(available = available, selectedOrder = kept, ecuMatch = s.ecuMatch)
             }
             appendConsole("Reloaded SUBUDS definitions (${loaded.params.size} params across ${loaded.ecuCount} ECUs; ${available.size} available on this car).")
         }
@@ -546,6 +554,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         runCatching {
             StockRomList.parse(getApplication<Application>().assets.open("stock_roms.csv").bufferedReader().use { it.readText() })
         }.getOrDefault(StockRomList(emptyList()))
+    }
+
+    private val ecuIdTable: EcuIdTable by lazy {
+        runCatching {
+            EcuIdTable.parse(getApplication<Application>().assets.open("ecu-ids.csv").bufferedReader().use { it.readText() })
+        }.getOrDefault(EcuIdTable.EMPTY)
     }
 
     fun refreshRoms() {
@@ -1642,11 +1656,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val (detected, rpm, speedKph) = bus.withLock {
                     s.stopFastLogging()
                     val (r, spd) = readEngineAndSpeed(s)
-                    val kind = LaunchControlKind.detect(s.ecu)
+                    val kind = LaunchControlKind.detect(
+                        ecu = s.ecu,
+                        platform = s.info?.vehicle?.platform,
+                        calId = s.info?.calId,
+                    )
                     Triple(kind, r, spd)
                 }
                 val running = rpm?.let { it > 500.0 }
                 val msg = when (detected) {
+                    is LaunchControlKind.BrzPerMap -> {
+                        val st = detected.found.state
+                        val effectiveRunning = running != false && st.map in 1..st.maps
+                        appendConsole("Launch Control Kind C (BRZ) read (KEPT=${detected.found.keptHex()}): maps=${st.maps}, active=Map ${st.map}, now=${st.nowRpm}, lastMap=${detected.found.startsOnLastMap}")
+                        when {
+                            !effectiveRunning -> "Read OK (${st.maps} maps · start the engine to see the map in use)."
+                            st.mapLaunchOff -> "Launch control is off on the currently active map (Map ${st.map})."
+                            else -> null
+                        }
+                    }
                     is LaunchControlKind.PerMap -> {
                         val st = detected.state
                         appendConsole("Launch Control Kind B read (${st.headerHex()}): maps=${st.maps}, active=Map ${st.map}, now=${st.nowRpm}")
@@ -1725,6 +1753,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO + crashGuard) {
             try {
                 when (kind) {
+                    is LaunchControlKind.BrzPerMap -> {
+                        val targetMap = map ?: kind.found.state.map.takeIf { it in 1..kind.found.state.maps } ?: 1
+                        val (afterFound, liveRpm, speedKph) = bus.withLock {
+                            s.stopFastLogging()
+                            val (r, spd) = readEngineAndSpeed(s)
+                            if (r == null || r <= 500.0) {
+                                error("Start the engine first (RPM must be above 500) before changing launch control.")
+                            }
+                            if (spd == null || spd > 1.0) {
+                                error("Come to a complete stop (0 mph) before changing launch control.")
+                            }
+                            val updated = LaunchRpmBrz(s.ecu).set(targetMap, rpm)
+                            Triple(updated, r, spd)
+                        }
+                        val after = afterFound.state
+                        appendConsole("Launch Control Kind C (BRZ) set(Map $targetMap -> ${rpm ?: "ROM"}): KEPT=${afterFound.keptHex()}, active=Map ${after.map}, phone=${after.phoneRpm(targetMap)}, now=${after.nowRpm}")
+                        val isActiveMap = after.map == targetMap
+                        val msg = when {
+                            rpm == null -> when {
+                                after.off(targetMap) -> "Map $targetMap phone override cleared (launch control is off in this tune)."
+                                else -> String.format(
+                                    java.util.Locale.US,
+                                    "Map %d reset to tune default: %,d RPM (confirmed by ECU).",
+                                    targetMap,
+                                    after.romRpm(targetMap) ?: 0,
+                                )
+                            }
+                            isActiveMap && after.nowRpm != after.phoneRpm(targetMap) -> String.format(
+                                java.util.Locale.US,
+                                "Map %d stored %,d RPM — ECU is holding %,d RPM and will switch once the launch ends.",
+                                targetMap,
+                                after.phoneRpm(targetMap) ?: rpm,
+                                after.nowRpm ?: (after.romRpm(targetMap) ?: 0),
+                            )
+                            isActiveMap -> String.format(
+                                java.util.Locale.US,
+                                "Map %d set to %,d RPM (active now, confirmed by ECU).",
+                                targetMap,
+                                after.nowRpm ?: rpm,
+                            )
+                            else -> String.format(
+                                java.util.Locale.US,
+                                "Map %d set to %,d RPM (stored in ECU; active map is Map %d).",
+                                targetMap,
+                                after.phoneRpm(targetMap) ?: rpm,
+                                after.map,
+                            )
+                        }
+                        _state.update {
+                            it.copy(
+                                launchControl = LaunchControlState(
+                                    busy = false,
+                                    kind = LaunchControlKind.BrzPerMap(afterFound),
+                                    engineRunning = liveRpm > 500.0,
+                                    speedKph = speedKph,
+                                    message = msg,
+                                    error = false,
+                                ),
+                            )
+                        }
+                    }
+
                     is LaunchControlKind.PerMap -> {
                         val targetMap = map ?: kind.state.map.coerceIn(1, kind.state.maps)
                         val (after, liveRpm, speedKph) = bus.withLock {
@@ -1859,15 +1949,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Kind B only: clears phone launch RPM overrides on every map (`1..maps`) back to ROM defaults. */
+    /** Kind B & Kind C: clears phone launch RPM overrides on every map (`1..maps`) back to ROM defaults. */
     fun resetAllLaunchControlMaps() {
         val s = session ?: return
         val cur = _state.value.launchControl
-        if (cur.busy || romJobActive || cur.kind !is LaunchControlKind.PerMap) return
+        val kind = cur.kind
+        if (cur.busy || romJobActive || (kind !is LaunchControlKind.PerMap && kind !is LaunchControlKind.BrzPerMap)) return
         _state.update { it.copy(launchControl = cur.copy(busy = true, message = null, error = false)) }
         viewModelScope.launch(Dispatchers.IO + crashGuard) {
             try {
-                val (after, liveRpm, speedKph) = bus.withLock {
+                val (nextKind, mapsCount, liveRpm, speedKph) = bus.withLock {
                     s.stopFastLogging()
                     val (r, spd) = readEngineAndSpeed(s)
                     if (r == null || r <= 500.0) {
@@ -1876,18 +1967,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (spd == null || spd > 1.0) {
                         error("Come to a complete stop (0 mph) before resetting launch control.")
                     }
-                    val updated = LaunchRpmMaps(s.ecu).resetAll()
-                    Triple(updated, r, spd)
+                    when (kind) {
+                        is LaunchControlKind.BrzPerMap -> {
+                            val updated = LaunchRpmBrz(s.ecu).resetAll()
+                            Quad4(LaunchControlKind.BrzPerMap(updated), updated.state.maps, r, spd)
+                        }
+                        is LaunchControlKind.PerMap -> {
+                            val updated = LaunchRpmMaps(s.ecu).resetAll()
+                            Quad4(LaunchControlKind.PerMap(updated), updated.maps, r, spd)
+                        }
+                        else -> error("Unsupported")
+                    }
                 }
-                appendConsole("Launch Control Kind B resetAll: header=${after.headerHex()}")
+                appendConsole("Launch Control resetAll complete ($mapsCount maps)")
                 _state.update {
                     it.copy(
                         launchControl = LaunchControlState(
                             busy = false,
-                            kind = LaunchControlKind.PerMap(after),
+                            kind = nextKind,
                             engineRunning = liveRpm > 500.0,
                             speedKph = speedKph,
-                            message = "All ${after.maps} maps reset to tune defaults (confirmed by ECU).",
+                            message = "All $mapsCount maps reset to tune defaults (confirmed by ECU).",
                             error = false,
                         ),
                     )
@@ -2058,6 +2158,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 appendConsole("Connecting via ${link.displayName}...")
                 val s = EcuSession(link)
                 s.subUdsDefinitions = if (subUdsLoaded) subUdsDefinitions else loadInitialSubUds()
+                s.ecuIdTable = ecuIdTable
                 s.fa24Dids = fa24Dids
                 s.open()
                 session = s
@@ -2078,15 +2179,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 dyno.applyVehiclePlatform(info.vehicle.platform)
-                // Probe read-only Flex Fuel (00 03 30..35) once before live logging starts on 2015-2021 Subarus.
+                // Probe read-only Flex Fuel once before live logging starts:
+                // turbo cars use 0xA8 (00 03 30..35), BRZ/FR-S/86 use 0x23 (000EE000 + FFF8FFB6).
                 val shouldProbeFlex = info.vehicle.platform in setOf(
                     Platform.WRX_VA, Platform.WRX_VA_LATE, Platform.FORESTER_XT_SJ,
-                    Platform.LEVORG_VM, Platform.OTHER_SUBARU, Platform.UNKNOWN,
+                    Platform.LEVORG_VM, Platform.BRZ_GEN1, Platform.OTHER_SUBARU, Platform.UNKNOWN,
                 )
+                val isBrzFlex = LaunchControlKind.isBrzPlatform(info.vehicle.platform, info.calId)
                 val (flexInitial, flexRunning) = if (shouldProbeFlex) {
                     val (rpmNow, _) = readEngineAndSpeed(s)
                     val running = rpmNow != null && rpmNow > 500.0
-                    val detected = runCatching { FlexFuel.detect(s.ecu, engineRunning = running) }.getOrNull()
+                    val detected = runCatching {
+                        FlexFuel.detectForPlatform(s.ecu, info.vehicle.platform, info.calId, engineRunning = running)
+                    }.getOrNull()
                     detected to running
                 } else {
                     null to false
@@ -2096,6 +2201,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     appendConsole("Flex fuel detected (${flexInitial.rawHex()}): ${flexInitial.ethanolPct}%, status=${flexInitial.statusLabel()}")
                 }
                 val available = LoggingLayout.filterLoggingParams(s.availableParams())
+                val match = s.ecuMatch
                 _state.update { st ->
                     val kept = LoggingLayout.resolveLayout(available, loadSavedOrder(), info.vehicle.platform)
                     st.copy(
@@ -2107,6 +2213,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         canWriteRom = s.canReadRom && s.link.canWriteTunes && EngineFlasher.WRITE_ENABLED &&
                             (s.engineSecurityProfile != null || info.vehicle.platform == Platform.BRZ_GEN1),
                         ecuInfo = info,
+                        ecuMatch = match,
                         available = available,
                         selectedOrder = kept,
                         flexFuel = if (flexInitial != null) {
@@ -2114,13 +2221,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 supported = true,
                                 reading = flexInitial,
                                 engineRunning = flexRunning,
+                                isBrz = isBrzFlex,
                             )
                         } else {
                             FlexFuelState()
                         },
                     )
                 }
-                appendConsole("Connected. VIN ${info.vin ?: "unknown"}, calibration ${info.calId ?: info.romId ?: "unknown"}, ${available.size} parameters available.")
+                val carId = info.romId ?: info.udsEcuId ?: "none"
+                val usedId = match?.ecuId ?: "none"
+                appendConsole(
+                    "Connected. VIN ${info.vin ?: "unknown"}, calibration ${info.calId ?: "none"}, " +
+                        "ECU ID $carId -> logger ID $usedId (${match?.kind ?: "NONE"}), ${available.size} parameters available.",
+                )
                 lastFastLoggingStatus = null
                 startPolling(s)
             } catch (e: CancellationException) {
@@ -2159,7 +2272,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 connection = ConnectionState.Disconnected, canWriteTunes = false, canReadRom = false, canWriteRom = false,
-                ecuInfo = null, available = emptyList(), diagnostics = null, codesMessage = null,
+                ecuInfo = null, ecuMatch = null, available = emptyList(), diagnostics = null, codesMessage = null,
                 fastProbe = FastProbeState(), preflightVolts = null,
                 launchControl = LaunchControlState(), flexFuel = FlexFuelState(),
                 live = emptyMap(), liveMin = emptyMap(), liveMax = emptyMap(), sampleRateHz = 0.0, error = error,

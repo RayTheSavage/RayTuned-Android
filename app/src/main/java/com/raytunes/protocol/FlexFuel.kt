@@ -3,19 +3,27 @@ package com.raytunes.protocol
 import com.raytunes.params.ParamSource
 import com.raytunes.params.Parameter
 import com.raytunes.transport.u
+import com.raytunes.vehicle.Platform
 
 /**
- * Read-only detection and decoding for RayTuned Flex Fuel on 2015–2021 manual WRX ECUs.
+ * Read-only detection and decoding for RayTuned Flex Fuel on:
+ * - **Turbo cars (2015–2021 WRX MT/CVT, 2014–2018 Forester XT CVT):** SSM-over-CAN `0xA8` on
+ *   `00 03 30`–`00 03 35` to probe support once on connect (and after any ROM write). Live values
+ *   sit in contiguous RAM `0xFFF95048`–`0xFFF9504D` via SUBUDS (`FlexFuelParams.all`).
+ * - **BRZ / FR-S / 86 (2013–2020, Gen 1):** UDS `0x23` ReadMemoryByAddress (`ALFID 0x14`) at
+ *   `0x000EE000` (4 bytes, magic `3C A5 C3 5A`) to probe, and `0xFFF8FFB6`–`0xFFF8FFBB` (6 bytes)
+ *   to read. Live values sit at `0xFFF8FFB6`–`0xFFF8FFBB` via SUBUDS (`FlexFuelParams.brzAll`).
  *
- * Uses SSM-over-CAN `0xA8` on `00 03 30`–`00 03 35` to probe support once on connect (and after
- * any ROM write). Once confirmed, live values can be read directly from contiguous RAM
- * `0xFFF95048`–`0xFFF9504D` via SUBUDS (`FlexFuelParams`).
- *
- * Strictly read-only: NEVER writes to `00 03 30`–`00 03 35` or `0xFFF95048`–`0xFFF9504D`.
+ * **Protocol boundary:** NEVER send `0xA8` to a BRZ/FR-S/86, and NEVER send `0x23` to a turbo car.
+ * Strictly read-only: NEVER writes to any address.
  */
 object FlexFuel {
     const val BASE_A8_LOW = 0x30
     const val RAM_BASE_ADDR = 0xFFF95048L
+    const val BRZ_MAGIC_ADDR = 0x000EE000L
+    const val BRZ_RAM_BASE_ADDR = 0xFFF8FFB6L
+    val BRZ_MAGIC = byteArrayOf(0x3C, 0xA5.toByte(), 0xC3.toByte(), 0x5A)
+
     const val STATUS_WAITING = 0
     const val STATUS_GOOD = 1
     const val STATUS_LOST = 2
@@ -24,6 +32,9 @@ object FlexFuel {
     private const val SID_READ: Byte = 0xA8.toByte()
     private const val RESP_READ = 0xE8
     private const val ADDR_MID: Byte = 0x03
+    private const val SID_UDS_READ_MEM: Byte = 0x23
+    private const val RESP_UDS_READ_MEM = 0x63
+    private const val UDS_ALFID: Byte = 0x14
     private const val REQUEST_TIMEOUT_MS = 1000L
 
     data class Reading(
@@ -135,15 +146,105 @@ object FlexFuel {
         if (engineRunning && !reading.validWhenRunning) return null
         return reading
     }
+
+    /** Builds a UDS `0x23 0x14 <addr4> <len1>` request (BRZ / FR-S / 86 only). */
+    fun buildBrzReadRequest(address: Long, length: Int): ByteArray = byteArrayOf(
+        SID_UDS_READ_MEM,
+        UDS_ALFID,
+        ((address ushr 24) and 0xFF).toByte(),
+        ((address ushr 16) and 0xFF).toByte(),
+        ((address ushr 8) and 0xFF).toByte(),
+        (address and 0xFF).toByte(),
+        (length and 0xFF).toByte(),
+    )
+
+    /**
+     * Reads all six BRZ / FR-S / 86 flex-fuel bytes (`0xFFF8FFB6`–`0xFFF8FFBB`) in one `0x23` request.
+     * Returns null if the ECU refuses (`7F`) or doesn't answer.
+     */
+    suspend fun readBrz(ecu: EcuClient): Reading? =
+        readBrz { req -> ecu.request(req, REQUEST_TIMEOUT_MS) }
+
+    suspend fun readBrz(request: suspend (ByteArray) -> ByteArray): Reading? {
+        val r = runCatching { request(buildBrzReadRequest(BRZ_RAM_BASE_ADDR, 6)) }.getOrNull() ?: return null
+        if (r.size != 7 || r.u(0) != RESP_UDS_READ_MEM) return null
+        return Reading(r.u(1), r.u(2), r.u(3), r.u(4), r.u(5), r.u(6))
+    }
+
+    /**
+     * Probes whether a BRZ / FR-S / 86 ROM has flex fuel enabled (`23 14 00 0E E0 00 04` -> `63 3C A5 C3 5A`).
+     * Retries once on no answer (timeout/transport error); never retries on an explicit negative
+     * response (`7F 23 33` / `7F 23 31`) or mismatched 4-byte payload (e.g. unlocked stock ROM).
+     */
+    suspend fun detectBrz(ecu: EcuClient, engineRunning: Boolean): Reading? =
+        detectBrz(engineRunning) { req -> ecu.request(req, REQUEST_TIMEOUT_MS) }
+
+    suspend fun detectBrz(engineRunning: Boolean, request: suspend (ByteArray) -> ByteArray): Reading? {
+        val magicReq = buildBrzReadRequest(BRZ_MAGIC_ADDR, 4)
+        var resp: ByteArray? = null
+        for (attempt in 0..1) {
+            resp = runCatching { request(magicReq) }.getOrNull()
+            if (resp != null) break
+        }
+        val r = resp ?: return null
+        if (r.size != 5 || r.u(0) != RESP_UDS_READ_MEM) return null
+        if (r[1] != BRZ_MAGIC[0] || r[2] != BRZ_MAGIC[1] || r[3] != BRZ_MAGIC[2] || r[4] != BRZ_MAGIC[3]) {
+            return null
+        }
+        val reading = readBrz(request) ?: return null
+        if (engineRunning && !reading.validWhenRunning) return null
+        return reading
+    }
+
+    /**
+     * Platform-routed probe: strictly sends `0x23` on BRZ / FR-S / 86 and `0xA8` on turbo cars.
+     * Uses [LaunchControlKind.isBrzPlatform] so both features share the exact same platform gate.
+     */
+    suspend fun detectForPlatform(
+        ecu: EcuClient,
+        platform: Platform?,
+        calId: String?,
+        engineRunning: Boolean,
+    ): Reading? = detectForPlatform(platform, calId, engineRunning) { req -> ecu.request(req, REQUEST_TIMEOUT_MS) }
+
+    suspend fun detectForPlatform(
+        platform: Platform?,
+        calId: String?,
+        engineRunning: Boolean,
+        request: suspend (ByteArray) -> ByteArray,
+    ): Reading? = if (LaunchControlKind.isBrzPlatform(platform, calId)) {
+        detectBrz(engineRunning, request)
+    } else {
+        detect(engineRunning, request)
+    }
+
+    /** Platform-routed read: strictly sends `0x23` on BRZ / FR-S / 86 and `0xA8` on turbo cars. */
+    suspend fun readForPlatform(
+        ecu: EcuClient,
+        platform: Platform?,
+        calId: String?,
+    ): Reading? = readForPlatform(platform, calId) { req -> ecu.request(req, REQUEST_TIMEOUT_MS) }
+
+    suspend fun readForPlatform(
+        platform: Platform?,
+        calId: String?,
+        request: suspend (ByteArray) -> ByteArray,
+    ): Reading? = if (LaunchControlKind.isBrzPlatform(platform, calId)) {
+        readBrz(request)
+    } else {
+        read(request)
+    }
 }
 
 /**
- * SUBUDS RAM parameters for RayTuned Flex Fuel (`0xFFF95048`–`0xFFF9504D`).
- * Only added to `EcuSession.availableParams()` when [FlexFuel.detect] passed AND normal SUBUDS
+ * SUBUDS RAM parameters for RayTuned Flex Fuel (`0xFFF95048`–`0xFFF9504D` on turbo cars,
+ * `0xFFF8FFB6`–`0xFFF8FFBB` on BRZ / FR-S / 86).
+ * Only added to `EcuSession.availableParams()` when flex fuel passed detection AND normal SUBUDS
  * parameters are present (so `filterLoggingParams` never hides standard channels).
  */
 object FlexFuelParams {
     private fun flex(
+        baseAddr: Long,
         id: String,
         name: String,
         unit: String,
@@ -155,19 +256,27 @@ object FlexFuelParams {
         id = "flex_$id",
         name = name,
         unit = unit,
-        source = ParamSource.SubUds(FlexFuel.RAM_BASE_ADDR + offset, 1),
+        source = ParamSource.SubUds(baseAddr + offset, 1),
         decimals = decimals,
         group = "Flex fuel",
         defaultOn = on,
         decode = { b -> f(b[0].toInt() and 0xFF) },
     )
 
-    val all: List<Parameter> = listOf(
-        flex("ethanol", "Ethanol Content", "%", 0, on = true) { it.toDouble() },
-        flex("status", "Ethanol Sensor Status", "0-3", 1, on = true) { it.toDouble() },
-        flex("mix", "Ethanol Map Mix", "%", 2, on = true) { it.toDouble() },
-        flex("volts", "Ethanol Sensor Voltage", "V", 3, on = false, decimals = 2) { it * 5.0 / 256.0 },
-        flex("fuel", "Ethanol Fuel Added", "%", 4, on = true) { it - 100.0 },
-        flex("slot", "Ethanol CAN Slot", "0-3", 5, on = false) { it.toDouble() },
+    fun forBaseAddress(baseAddr: Long): List<Parameter> = listOf(
+        flex(baseAddr, "ethanol", "Ethanol Content", "%", 0, on = true) { it.toDouble() },
+        flex(baseAddr, "status", "Ethanol Sensor Status", "0-3", 1, on = true) { it.toDouble() },
+        flex(baseAddr, "mix", "Ethanol Map Mix", "%", 2, on = true) { it.toDouble() },
+        flex(baseAddr, "volts", "Ethanol Sensor Voltage", "V", 3, on = false, decimals = 2) { it * 5.0 / 256.0 },
+        flex(baseAddr, "fuel", "Ethanol Fuel Added", "%", 4, on = true) { it - 100.0 },
+        flex(baseAddr, "slot", "Ethanol CAN Slot", "0-3", 5, on = false) { it.toDouble() },
     )
+
+    /** Turbo WRX / Forester XT flex fuel channels (`0xFFF95048`–`0xFFF9504D`). */
+    val all: List<Parameter> = forBaseAddress(FlexFuel.RAM_BASE_ADDR)
+
+    /** BRZ / FR-S / 86 flex fuel channels (`0xFFF8FFB6`–`0xFFF8FFBB`). */
+    val brzAll: List<Parameter> = forBaseAddress(FlexFuel.BRZ_RAM_BASE_ADDR)
+
+    fun forPlatform(isBrz: Boolean): List<Parameter> = if (isBrz) brzAll else all
 }

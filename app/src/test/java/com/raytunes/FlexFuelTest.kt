@@ -174,4 +174,125 @@ class FlexFuelTest {
             assertEquals(0xB8, resp[1].toInt() and 0xFF)
         }
     }
+
+    @Test
+    fun `BRZ flex fuel decodes example 63 1A 01 50 4E 6B 00 and simulator without it returns null`() = runBlocking {
+        val ecuWith = SimulatedEcu(
+            launchMode = LaunchControlMode.BRZ_NONE,
+            brzFlexFuelSupported = true,
+        )
+        // Example from spec: 63 1A 01 50 4E 6B 00 -> 26%, good, 80% mix, 1.52 V, +7% fuel, no CAN box
+        intArrayOf(0x1A, 0x01, 0x50, 0x4E, 0x6B, 0x00).copyInto(ecuWith.flexFuelBytes)
+        val r = FlexFuel.detectForPlatform(
+            platform = com.raytunes.vehicle.Platform.BRZ_GEN1,
+            calId = "ZA1JV00C",
+            engineRunning = true,
+        ) { ecuWith.handle(it) }
+        assertNotNull(r)
+        assertEquals(26, r!!.ethanolPct)
+        assertEquals(FlexFuel.STATUS_GOOD, r.status)
+        assertEquals(80, r.mixPct)
+        assertEquals(1.5234375, r.volts, 0.01)
+        assertEquals(7, r.fuelCorrectionPct)
+        assertEquals(0, r.canSlot)
+
+        // Without flex fuel (7F 23 33) -> null
+        val ecuWithout = SimulatedEcu(
+            launchMode = LaunchControlMode.BRZ_NONE,
+            brzFlexFuelSupported = false,
+        )
+        assertNull(
+            FlexFuel.detectForPlatform(
+                platform = com.raytunes.vehicle.Platform.BRZ_GEN1,
+                calId = "ZA1JV00C",
+                engineRunning = true,
+            ) { ecuWithout.handle(it) },
+        )
+    }
+
+    @Test
+    fun `unlocked BRZ without flex fuel returning 63 FF FF FF FF hides flex fuel`() = runBlocking {
+        val ecu = SimulatedEcu(
+            launchMode = LaunchControlMode.BRZ_NONE,
+            brzFlexFuelSupported = false,
+            brzUnlockedWithoutOption = true,
+        )
+        assertNull(FlexFuel.detectBrz(engineRunning = true) { ecu.handle(it) })
+    }
+
+    @Test
+    fun `turbo car never gets 0x23 and BRZ never gets 0xA8`() = runBlocking {
+        val turboSids = mutableListOf<Int>()
+        FlexFuel.detectForPlatform(
+            platform = com.raytunes.vehicle.Platform.WRX_VA_LATE,
+            calId = "LF9G002T",
+            engineRunning = true,
+        ) { req ->
+            turboSids += req[0].toInt() and 0xFF
+            byteArrayOf(0xE8.toByte(), 0xFF.toByte())
+        }
+        assertTrue(turboSids.isNotEmpty())
+        assertTrue("Turbo car must only receive 0xA8, saw $turboSids", turboSids.all { it == 0xA8 })
+
+        val brzSids = mutableListOf<Int>()
+        FlexFuel.detectForPlatform(
+            platform = com.raytunes.vehicle.Platform.BRZ_GEN1,
+            calId = "ZA1JV00C",
+            engineRunning = true,
+        ) { req ->
+            brzSids += req[0].toInt() and 0xFF
+            byteArrayOf(0x7F, 0x23, 0x33)
+        }
+        assertTrue(brzSids.isNotEmpty())
+        assertTrue("BRZ must only receive 0x23, saw $brzSids", brzSids.all { it == 0x23 })
+    }
+
+    @Test
+    fun `BRZ magic retries once on lost answer and gives up after two`() = runBlocking {
+        var calls = 0
+        val r = FlexFuel.detectBrz(engineRunning = true) { req ->
+            calls++
+            if (calls == 1) throw RuntimeException("timeout")
+            if (req[4].toInt() == 0xE0.toByte().toInt()) {
+                byteArrayOf(0x63, 0x3C, 0xA5.toByte(), 0xC3.toByte(), 0x5A)
+            } else {
+                byteArrayOf(0x63, 0x1A, 0x01, 0x50, 0x4E, 0x6B, 0x00)
+            }
+        }
+        assertNotNull("One lost answer should retry and succeed", r)
+        assertEquals(26, r!!.ethanolPct)
+
+        var fails = 0
+        val r2 = FlexFuel.detectBrz(engineRunning = true) {
+            fails++
+            throw RuntimeException("timeout")
+        }
+        assertNull("Two lost answers must return null", r2)
+        assertEquals(2, fails)
+    }
+
+    @Test
+    fun `BRZ FlexFuelParams uses FFF8FFB6 base with same channel IDs and coexists with Kind C launch control`() = runBlocking {
+        val turbo = FlexFuelParams.forPlatform(isBrz = false)
+        val brz = FlexFuelParams.forPlatform(isBrz = true)
+        assertEquals(turbo.map { it.id }, brz.map { it.id })
+        assertEquals(0xFFF95048L, (turbo.first().source as ParamSource.SubUds).address)
+        assertEquals(0xFFF8FFB6L, (brz.first().source as ParamSource.SubUds).address)
+        assertEquals(0xFFF8FFBBL, (brz.last().source as ParamSource.SubUds).address)
+
+        val ecu = SimulatedEcu(
+            launchMode = LaunchControlMode.BRZ_PER_MAP,
+            launchMapCount = 3,
+            activeLaunchMap = 2,
+            brzFlexFuelSupported = true,
+        )
+        val lc = com.raytunes.protocol.LaunchRpmBrz(request = { ecu.handle(it) }).read()
+        assertNotNull("BRZ Kind C launch control must still work with flex fuel", lc)
+        assertEquals(3, lc!!.state.maps)
+        assertEquals(2, lc.state.map)
+
+        val ff = FlexFuel.detectBrz(engineRunning = true) { ecu.handle(it) }
+        assertNotNull("BRZ flex fuel must coexist with Kind C launch control", ff)
+        assertEquals(20, ff!!.ethanolPct)
+    }
 }

@@ -104,8 +104,9 @@ private fun gaugeTone(param: Parameter, value: Double?): GaugeTone {
             value == 0.0 -> GaugeTone(RayColors.Green, RayColors.Green, RayColors.Border)
             else -> defaultTone
         }
-        // Dynamic Advance Multiplier (DAM)
-        param.id in setOf("subuds_J14", "subuds_P90", "subuds_D1113") || name.contains("(dam)") -> when {
+        // Dynamic Advance Multiplier (DAM) / Ignition Advance Multiplier (IAM on BRZ/FR-S/86)
+        param.id in setOf("subuds_J14", "subuds_P90", "subuds_D1113") ||
+            name.contains("(dam)") || name.contains("ignition advance multiplier") || name == "iam" -> when {
             value < 0.75 -> GaugeTone(RayColors.Red, RayColors.Red, RayColors.Red.copy(alpha = 0.7f))
             value < 0.99 -> GaugeTone(RayColors.Amber, RayColors.Amber, RayColors.Amber.copy(alpha = 0.65f))
             else -> GaugeTone(RayColors.Green, RayColors.Green, RayColors.Border)
@@ -149,7 +150,8 @@ private fun gaugeFraction(param: Parameter, value: Double?, minVal: Double?, max
         param.id == "subuds_D76AF" || (name == "manifold pressure" && param.unit.equals("psia", ignoreCase = true)) -> 3.0 to 40.0
         param.id in setOf("subuds_J15", "subuds_P74", "subuds_D7011", "throttle", "subuds_J33", "subuds_P30", "subuds_D10A6", "pedal", "subuds_J10", "subuds_P36", "subuds_L13", "subuds_D10AC") ||
             name in setOf("throttle position", "accelerator pedal", "wastegate duty", "wastegate duty (full resolution)") -> 0.0 to 100.0
-        param.id in setOf("subuds_J14", "subuds_P90", "subuds_D1113") || name.contains("(dam)") -> 0.0 to 1.0
+        param.id in setOf("subuds_J14", "subuds_P90", "subuds_D1113") ||
+            name.contains("(dam)") || name.contains("ignition advance multiplier") || name == "iam" -> 0.0 to 1.0
         param.id in setOf("subuds_J02", "subuds_P2", "subuds_DF405", "coolant") || name.startsWith("coolant temp") -> 60.0 to 235.0
         param.id in setOf("subuds_J03", "subuds_P11", "subuds_DF40F", "iat") || name.startsWith("intake air temp") -> 30.0 to 160.0
         param.id in setOf("subuds_J06", "subuds_P18", "subuds_D10A1") || name == "maf sensor voltage" -> 0.0 to 5.0
@@ -238,6 +240,16 @@ fun LiveScreen(state: UiState, vm: MainViewModel, onGoToConnect: () -> Unit = {}
             }
 
             if (!editing) LogButton(state, vm)
+        }
+
+        val match = state.ecuMatch
+        if (!editing && match != null && !match.found && state.ecuInfo?.isSubaruEcu == true) {
+            Text(
+                text = match.whyStandard,
+                style = MaterialTheme.typography.bodySmall,
+                color = RayColors.Amber,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
         }
 
         if (!editing && state.flexFuel.supported) {
@@ -721,7 +733,12 @@ private fun FlexFuelLiveCard(ff: FlexFuelState) {
                         color = RayColors.TextMuted,
                     )
                     Text(
-                        text = if (r.canSlot > 0) "CAN slot: ${r.canSlot}" else "CAN slot: 0 (wire/none)",
+                        text = when {
+                            ff.isBrz && r.canSlot != 0 -> "CAN box: heard"
+                            ff.isBrz -> "CAN box: not heard"
+                            r.canSlot > 0 -> "CAN slot: ${r.canSlot}"
+                            else -> "CAN slot: 0 (wire/none)"
+                        },
                         style = TabularStyle.copy(fontSize = 11.sp),
                         color = RayColors.TextMuted,
                     )

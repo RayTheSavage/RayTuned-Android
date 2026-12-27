@@ -101,10 +101,19 @@ private fun LaunchControlCard(state: UiState, vm: MainViewModel) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionHeader(title = "Launch Control RPM")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StatusPill("15–21 WRX 6MT", RayColors.Blue, RayColors.BlueDim)
+                val isBrz = kind is LaunchControlKind.BrzPerMap ||
+                    state.ecuInfo?.vehicle?.platform == com.raytunes.vehicle.Platform.BRZ_GEN1
+                StatusPill(
+                    if (isBrz) "13–20 BRZ / 86 6MT" else "15–21 WRX 6MT",
+                    RayColors.Blue,
+                    RayColors.BlueDim,
+                )
                 when (kind) {
+                    is LaunchControlKind.BrzPerMap -> {
+                        StatusPill("${kind.found.state.maps} Maps · Beta", RayColors.Amber, RayColors.AmberDim)
+                    }
                     is LaunchControlKind.PerMap -> {
-                        StatusPill("${kind.state.maps} Maps · Beta", RayColors.Amber, RayColors.AmberDim)
+                        StatusPill("${kind.state.maps} Maps", RayColors.Green, RayColors.GreenDim)
                     }
                     is LaunchControlKind.Single -> {
                         StatusPill("Supported", RayColors.Green, RayColors.GreenDim)
@@ -117,12 +126,14 @@ private fun LaunchControlCard(state: UiState, vm: MainViewModel) {
             }
             Text(
                 when (kind) {
-                    is LaunchControlKind.PerMap ->
+                    is LaunchControlKind.BrzPerMap ->
                         "Per-map launch control (beta — tested in emulator, not yet confirmed on a real car). Tap a map below to adjust its standing launch RPM in RAM."
+                    is LaunchControlKind.PerMap ->
+                        "Tap a map below to adjust its standing launch control RPM live in RAM (no reflash required)."
                     is LaunchControlKind.Single ->
                         "Adjust the standing launch control rev limit live in RAM (no reflash required). If this tune has maps, this goes for all of them."
                     else ->
-                        "Adjust the standing launch control rev limit live in RAM on 2015–2021 manual WRX ROMs built with phone Launch Control (no reflash required)."
+                        "Adjust the standing launch control rev limit live in RAM on 2015–2021 manual WRX and 2013–2020 manual BRZ / FR-S / 86 ROMs built with phone Launch Control."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = RayColors.TextSecondary,
@@ -143,6 +154,11 @@ private fun LaunchControlCard(state: UiState, vm: MainViewModel) {
                         Text(if (lc.busy) "Working…" else "Read from ECU")
                     }
                     when (kind) {
+                        is LaunchControlKind.BrzPerMap -> Text(
+                            "KEPT: ${kind.found.keptHex()}",
+                            style = TabularStyle.copy(fontSize = 11.sp),
+                            color = RayColors.TextMuted,
+                        )
                         is LaunchControlKind.PerMap -> Text(
                             "ECU: ${kind.state.headerHex()}",
                             style = TabularStyle.copy(fontSize = 11.sp),
@@ -163,11 +179,21 @@ private fun LaunchControlCard(state: UiState, vm: MainViewModel) {
                 }
 
                 when (kind) {
+                    is LaunchControlKind.BrzPerMap -> LaunchControlPerMapBody(
+                        ecu = kind.found.state,
+                        engineRunning = lc.engineRunning,
+                        moving = moving,
+                        busy = lc.busy || romBusy,
+                        startsOnLastMap = kind.found.startsOnLastMap,
+                        onSetMap = { m, rpm -> vm.setLaunchControlRpm(rpm = rpm, map = m) },
+                        onResetAll = { vm.resetAllLaunchControlMaps() },
+                    )
                     is LaunchControlKind.PerMap -> LaunchControlPerMapBody(
                         ecu = kind.state,
                         engineRunning = lc.engineRunning,
                         moving = moving,
                         busy = lc.busy || romBusy,
+                        startsOnLastMap = null,
                         onSetMap = { m, rpm -> vm.setLaunchControlRpm(rpm = rpm, map = m) },
                         onResetAll = { vm.resetAllLaunchControlMaps() },
                     )
@@ -199,6 +225,7 @@ private fun LaunchControlPerMapBody(
     engineRunning: Boolean?,
     moving: Boolean,
     busy: Boolean,
+    startsOnLastMap: Boolean?,
     onSetMap: (Int, Int?) -> Unit,
     onResetAll: () -> Unit,
 ) {
@@ -219,11 +246,26 @@ private fun LaunchControlPerMapBody(
 
     HorizontalDivider(color = RayColors.BorderSubtle)
 
+    if (engineRunning == false || ecu.map !in 1..ecu.maps) {
+        Text(
+            "Start the engine to see the map in use.",
+            style = MaterialTheme.typography.bodySmall,
+            color = RayColors.Amber,
+        )
+    }
+    startsOnLastMap?.let { lastMap ->
+        Text(
+            if (lastMap) "This tune starts on the last map used." else "This tune always starts on Map 1.",
+            style = MaterialTheme.typography.bodySmall,
+            color = RayColors.TextMuted,
+        )
+    }
+
     // One row per map (1..ecu.maps), marking the active map and greying out maps where LC is off in ROM.
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (m in 1..ecu.maps) {
             val isOff = ecu.off(m)
-            val isActive = engineRunning != false && ecu.map == m
+            val isActive = engineRunning != false && ecu.map in 1..ecu.maps && ecu.map == m
             val isSelected = selectedMap == m && !isOff
             val phone = ecu.phoneRpm(m)
             val effective = ecu.rpm(m)

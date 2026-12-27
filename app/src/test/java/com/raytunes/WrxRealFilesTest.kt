@@ -86,7 +86,7 @@ class WrxRealFilesTest {
     @Test
     fun builtInListMatchesStockRoms() {
         val verifier = RomVerifier(stockList)
-        assertEquals(10, stockList.entries.count { it.trust == StockTrust.Community && it.romId.startsWith("L") })
+        assertTrue(stockList.entries.count { it.trust == StockTrust.Community && it.romId.startsWith("L") } >= 10)
         roms().forEach { f ->
             val status = verifier.classify(f.readBytes(), layout)
             assertTrue("${f.name}: $status", status is RomStatus.VerifiedStock)

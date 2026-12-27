@@ -176,17 +176,20 @@ object SsmAddressBook {
     )
 
     /** Start of the boost block (low 24 bits of the RAM address) per calibration ID. */
-    private val boostBlock = mapOf(
-        "LF75200S" to 0xF8B322, "LF75300H" to 0xF8B396, "LF75300S" to 0xF8B396,
-        "LF79002P" to 0xF8B9C4, "LF79100P" to 0xF8BA14,
-        "LF9C001P" to 0xF8C858, "LF9C100P" to 0xF8C858,
+    val boostBlock: Map<String, Int> = mapOf(
+        "LF75200S" to 0xF8B322, "LF75300H" to 0xF8B396, "LF75300S" to 0xF8B396, "LF75301K" to 0xF8B396,
+        "LF79002P" to 0xF8B9C2, "LF79100P" to 0xF8BA12, "LF79101P" to 0xF8BA12,
+        "LF9C001P" to 0xF8C856, "LF9C100P" to 0xF8C856, "LF9C101P" to 0xF8C856,
         "LV9N100B" to 0xF8A770, "LV9N101C" to 0xF8A770, "LV9N101F" to 0xF8A770,
     )
 
-    /** Where each known 2015-2018 WRX ROM keeps its 8-character calibration ID. */
+    /** Where each known 2015-2020 WRX ROM keeps its 8-character calibration ID. */
     val calIdAddresses: Map<String, Int> = mapOf(
-        "LF75200S" to 0x2D8D5, "LF75300H" to 0x2F7DD, "LF75300S" to 0x2F7DD,
-        "LF79002P" to 0x36BB9, "LF79100P" to 0x37C51, "LF9C001P" to 0x38035, "LF9C100P" to 0x38035,
+        "LF75200S" to 0x2D8D5, "LF75300H" to 0x2F7DD, "LF75300S" to 0x2F7DD, "LF75301K" to 0x2F7DD,
+        "LF75400S" to 0x2F7DD, "LF75402S" to 0x2F7DD, "LF75403S" to 0x2F7DD, "LF75402H" to 0x2F7DD,
+        "LF79002P" to 0x36BB9, "LF79100P" to 0x37C51, "LF79101P" to 0x37C51,
+        "LF9C001P" to 0x38035, "LF9C100P" to 0x38035, "LF9C101P" to 0x38035,
+        "LF9G001T" to 0x3B802,
         "LV9N100B" to 0x2AA20, "LV9N101C" to 0x2AA20, "LV9N101F" to 0x2AA20,
     )
 

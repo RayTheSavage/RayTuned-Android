@@ -262,10 +262,11 @@ object LogCheck {
         if (dam != null) {
             val lowIdx = (0 until log.rows).minByOrNull { v(dam, it) ?: 1.0 }
             val low = lowIdx?.let { v(dam, it) } ?: 1.0
+            val label = if (dam.name.contains("iam", ignoreCase = true) || dam.name.contains("ignition advance multiplier", ignoreCase = true)) "IAM" else "DAM"
             if (low < DAM_WARN - 0.001) {
                 findings += Finding(
                     Level.Danger,
-                    "DAM dropped to ${f(low, 3)}",
+                    "$label dropped to ${f(low, 3)}",
                     "The ECU lost confidence in this tune/fuel and is pulling timing everywhere. Find the knock source before driving hard. " +
                         "(First seen at ${s(log.timeMs[lowIdx!!])}.)",
                     log.timeMs[lowIdx],

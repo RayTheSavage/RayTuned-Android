@@ -16,20 +16,30 @@ import kotlin.math.roundToInt
  * It answers standard OBD-II requests and the Subaru SSM "init" request.
  * It also has check engine problems for testing the Codes screen (see "test problems").
  */
-enum class LaunchControlMode { SINGLE, PER_MAP, NONE }
+enum class LaunchControlMode { SINGLE, PER_MAP, NONE, BRZ_PER_MAP, BRZ_NONE }
 
 class SimulatedEcu(
     private val clock: () -> Long = { System.currentTimeMillis() },
     /** The pretend ECU's flash ROM, for SSM memory reads (0xA0). Null = refuse memory reads. */
     private val rom: (() -> ByteArray)? = null,
-    /** Selects Kind A (SINGLE), Kind B (PER_MAP), or NONE (all 0xFF). */
+    /** Selects Kind A (SINGLE), Kind B (PER_MAP), Kind C (BRZ_PER_MAP / BRZ_NONE), or NONE. */
     var launchMode: LaunchControlMode = LaunchControlMode.PER_MAP,
-    /** Number of maps in Kind B mode (1..4; 2 for 2015-2018, 4 for 2019-2021). */
+    /** Number of maps in Kind B / Kind C mode (1..4). */
     var launchMapCount: Int = 4,
-    /** Currently active map in Kind B mode (1..launchMapCount). */
+    /** Currently active map in Kind B / Kind C mode (1..launchMapCount). */
     var activeLaunchMap: Int = 1,
     /** When true, `00 03 30..35` answer with [flexFuelBytes]; when false, all 0xFF. */
     var flexFuelSupported: Boolean = false,
+    /** BRZ / FR-S / 86: when true, `23 14 00 0E E0 00 04` returns magic `3C A5 C3 5A` and `23 14 FF F8 FF B6 06` returns [flexFuelBytes]. */
+    var brzFlexFuelSupported: Boolean = false,
+    /** Kind C (BRZ) KEPT RAM address (default 2020 ZA1JV00C: 0xFFF81D70). */
+    var brzKeptAddr: Long = 0xFFF81D70L,
+    /** Kind C (BRZ): when false, `FFF8FF98` returns `00 00 00 00` (engine off). */
+    var brzEngineRunning: Boolean = true,
+    /** Kind C (BRZ): byte 0x1B in settings (`01` = starts on last map, `00` = always map 1). */
+    var brzStartsOnLastMap: Boolean = true,
+    /** Kind C (BRZ_NONE): simulates an unlocked ECU without the phone option returning non-magic bytes. */
+    var brzUnlockedWithoutOption: Boolean = false,
 ) {
 
     companion object {
@@ -69,6 +79,8 @@ class SimulatedEcu(
             // SSM init: FF, 3 id bytes, 5-byte ROM id ("SIM01"), capability bytes
             0xA8 -> ssmRead(req)
             0xB8 -> ssmWrite(req)
+            0x23 -> udsReadMemory(req)
+            0x3D -> udsWriteMemory(req)
             0xA0 -> romRead(req)
             0xBF -> bytes(0xFF, 0xA2, 0x10, 0x11, 0x53, 0x49, 0x4D, 0x30, 0x31) + ByteArray(8) { 0xFF.toByte() }
             0x02 -> freezeFrame(req)
@@ -107,6 +119,11 @@ class SimulatedEcu(
     val launchMapRom: IntArray = intArrayOf(0x50, 0x54, 0x58, 0x5C)
     private val launchMapVal: IntArray = intArrayOf(0x00, 0x00, 0x00, 0x00)
     private val launchMapChk: IntArray = intArrayOf(0x00, 0x00, 0x00, 0x00)
+
+    // Kind C (BRZ) 16-bit ROM launch limits (rpm * 5.12): default 0x5000, 0x5400, 0x5800, 0x5C00 (>= 0x9500 = off).
+    val brzMapRomRaw: IntArray = intArrayOf(0x5000, 0x5400, 0x5800, 0x5C00)
+    private val brzMapVal: IntArray = intArrayOf(0x00, 0x00, 0x00, 0x00)
+    private val brzMapChk: IntArray = intArrayOf(0x00, 0x00, 0x00, 0x00)
 
     // Read-only Flex Fuel RAM state (00 03 30..35): default 20% ethanol, good, 49% mix, 1.29 V, +4% fuel, slot 0.
     val flexFuelBytes: IntArray = intArrayOf(0x14, 0x01, 0x31, 0x42, 0x68, 0x00)
@@ -316,7 +333,7 @@ class SimulatedEcu(
             }
             if (addr in 0x000337..0x00034D) {
                 val byteOut = when (launchMode) {
-                    LaunchControlMode.NONE -> 0xFF
+                    LaunchControlMode.NONE, LaunchControlMode.BRZ_PER_MAP, LaunchControlMode.BRZ_NONE -> 0xFF
                     LaunchControlMode.SINGLE -> when (addr) {
                         0x000348 -> launchValue
                         0x000349 -> launchCheck
@@ -369,7 +386,7 @@ class SimulatedEcu(
         val addr = (req.u(1) shl 16) or (req.u(2) shl 8) or req.u(3)
         val value = req.u(4)
         return when (launchMode) {
-            LaunchControlMode.NONE -> bytes(0x7F, 0xB8, 0x12)
+            LaunchControlMode.NONE, LaunchControlMode.BRZ_PER_MAP, LaunchControlMode.BRZ_NONE -> bytes(0x7F, 0xB8, 0x12)
             LaunchControlMode.SINGLE -> when (addr) {
                 0x000348 -> { launchValue = value; bytes(0xF8, launchValue) }
                 0x000349 -> { launchCheck = value; bytes(0xF8, launchCheck) }
@@ -389,6 +406,118 @@ class SimulatedEcu(
                 }
             }
         }
+    }
+
+    /** UDS 0x23 ReadMemoryByAddress (`23 14 <addr4> <len1>` -> `63 <bytes>`) for BRZ Kind C and BRZ Flex Fuel simulation. */
+    private fun udsReadMemory(req: ByteArray): ByteArray {
+        if (req.size != 7 || req.u(1) != 0x14) return bytes(0x7F, 0x23, 0x13)
+        val addr = ((req.u(2).toLong() shl 24) or (req.u(3).toLong() shl 16) or (req.u(4).toLong() shl 8) or req.u(5).toLong()) and 0xFFFFFFFFL
+        val len = req.u(6)
+
+        // BRZ / FR-S / 86 Flex Fuel (read-only): works alongside or independent of Kind C Launch Control.
+        if (addr == 0x000EE000L && len == 4) {
+            return when {
+                brzFlexFuelSupported -> bytes(0x63, 0x3C, 0xA5, 0xC3, 0x5A)
+                brzUnlockedWithoutOption -> bytes(0x63, 0xFF, 0xFF, 0xFF, 0xFF)
+                else -> bytes(0x7F, 0x23, 0x33)
+            }
+        }
+        if (addr == 0xFFF8FFB6L && len == 6) {
+            return if (brzFlexFuelSupported) {
+                byteArrayOf(
+                    0x63,
+                    flexFuelBytes[0].toByte(),
+                    flexFuelBytes[1].toByte(),
+                    flexFuelBytes[2].toByte(),
+                    flexFuelBytes[3].toByte(),
+                    flexFuelBytes[4].toByte(),
+                    flexFuelBytes[5].toByte(),
+                )
+            } else {
+                bytes(0x7F, 0x23, 0x31)
+            }
+        }
+
+        if (launchMode == LaunchControlMode.BRZ_NONE) {
+            if (brzUnlockedWithoutOption && addr == 0x000E5700L && len == 0x30) {
+                return byteArrayOf(0x63) + ByteArray(0x30) { 0xFF.toByte() }
+            }
+            return when (addr) {
+                0x000E5700L -> bytes(0x7F, 0x23, 0x33)
+                else -> bytes(0x7F, 0x23, 0x31)
+            }
+        }
+        if (launchMode != LaunchControlMode.BRZ_PER_MAP) return bytes(0x7F, 0x23, 0x31)
+
+        return when {
+            addr == 0x000E5700L && len == 0x30 -> {
+                val out = ByteArray(0x30) { 0xFF.toByte() }
+                // Magic 5A C3 A5 3C, maps at 0x09, start-on-last-map at 0x1B, phone magic 3C 96 at 0x20..21,
+                // least/most at 0x24..25, KEPT address at 0x28..2B.
+                out[0] = 0x5A; out[1] = 0xC3.toByte(); out[2] = 0xA5.toByte(); out[3] = 0x3C
+                out[0x09] = launchMapCount.toByte()
+                out[0x1B] = if (brzStartsOnLastMap) 0x01 else 0x00
+                out[0x20] = 0x3C; out[0x21] = 0x96.toByte()
+                out[0x24] = launchLeast.toByte(); out[0x25] = launchMost.toByte()
+                out[0x28] = ((brzKeptAddr ushr 24) and 0xFF).toByte()
+                out[0x29] = ((brzKeptAddr ushr 16) and 0xFF).toByte()
+                out[0x2A] = ((brzKeptAddr ushr 8) and 0xFF).toByte()
+                out[0x2B] = (brzKeptAddr and 0xFF).toByte()
+                byteArrayOf(0x63) + out
+            }
+            addr == 0x000E5740L && len == 0x40 -> {
+                val out = ByteArray(0x40) { 0xFF.toByte() }
+                for (m in 0 until 4) {
+                    val raw = brzMapRomRaw[m]
+                    out[16 * m] = ((raw ushr 8) and 0xFF).toByte()
+                    out[16 * m + 1] = (raw and 0xFF).toByte()
+                }
+                byteArrayOf(0x63) + out
+            }
+            addr == 0xFFF8FF98L && len == 0x04 -> {
+                if (!brzEngineRunning) return bytes(0x63, 0x00, 0x00, 0x00, 0x00)
+                val idx = (activeLaunchMap - 1).coerceIn(0, 3)
+                val rawRom = brzMapRomRaw[idx]
+                if (rawRom >= 0x9500) {
+                    bytes(0x63, 0xFF, 0xFF, 0xFF, activeLaunchMap)
+                } else {
+                    val v = brzMapVal[idx]
+                    val c = brzMapChk[idx]
+                    val effByte = if (c == 255 - v && v in launchLeast..launchMost) v else ((rawRom ushr 8) and 0xFF)
+                    bytes(0x63, effByte, 0x00, effByte, activeLaunchMap)
+                }
+            }
+            addr == brzKeptAddr && len == 0x10 -> {
+                val out = ByteArray(0x10)
+                for (m in 0 until 4) {
+                    out[4 + 2 * m] = brzMapVal[m].toByte()
+                    out[5 + 2 * m] = brzMapChk[m].toByte()
+                }
+                // ECU's own mark at bytes 12..15.
+                out[12] = 0x42; out[13] = 0xFA.toByte(); out[14] = 0x58; out[15] = 0x00
+                byteArrayOf(0x63) + out
+            }
+            else -> bytes(0x7F, 0x23, 0x31)
+        }
+    }
+
+    /** UDS 0x3D WriteMemoryByAddress (`3D 14 <addr4> 02 <val> <chk>` -> `7D 14 <addr4> 02`) for BRZ Kind C simulation. */
+    private fun udsWriteMemory(req: ByteArray): ByteArray {
+        if (req.size < 8 || req.u(1) != 0x14) return bytes(0x7F, 0x3D, 0x13)
+        if (launchMode != LaunchControlMode.BRZ_PER_MAP) return bytes(0x7F, 0x3D, 0x33)
+        val addr = ((req.u(2).toLong() shl 24) or (req.u(3).toLong() shl 16) or (req.u(4).toLong() shl 8) or req.u(5).toLong()) and 0xFFFFFFFFL
+        val len = req.u(6)
+        if (req.size != 7 + len) return bytes(0x7F, 0x3D, 0x13)
+        // Only allow writing the 8 bytes at KEPT + 4..KEPT + 11 (2 bytes per map).
+        val offset = addr - (brzKeptAddr + 4L)
+        if (len != 2 || offset < 0L || offset > 6L || (offset % 2L) != 0L) {
+            return bytes(0x7F, 0x3D, 0x33)
+        }
+        val m = (offset / 2L).toInt()
+        if (m >= launchMapCount) return bytes(0x7F, 0x3D, 0x33)
+        brzMapVal[m] = req.u(7)
+        brzMapChk[m] = req.u(8)
+        return byteArrayOf(0x7D, 0x14, req[2], req[3], req[4], req[5], 0x02)
     }
 
     private fun b1(v: Double): ByteArray = byteArrayOf(v.roundToInt().coerceIn(0, 255).toByte())

@@ -55,13 +55,14 @@
 - **Boot-Loop Recovery Flash:** Recovers Hitachi SH72543R/SH72544R and Denso SH72531 ECUs stuck in their onboard kernel after an interrupted flash.
 - **Pre-Flash & Post-Flash Safety:** Live battery voltage banner inside Write/Recovery dialogs (blocks below `12.0 V`), engine-off enforcement, and a one-shot post-flash ignition key-cycle confirmation dialog.
 
-### Live ROM Features *(2015–2021 Manual WRX)*
+### Live ROM Features *(WRX, Forester XT, BRZ / FR-S / 86)*
 - **On-the-Fly Launch Control RPM (No Reflash Required):**
-  - Supports both **Kind A** (single launch RPM, `00 03 48`–`00 03 4D` — **confirmed on real 2020 WRX**) and **Kind B** (per-map launch RPM for 2-map / 4-map tunes, `00 03 37`–`00 03 47` — *beta*).
+  - **2015–2021 Manual WRX:** Supports both **Kind A** (single launch RPM, `00 03 48`–`00 03 4D`) and **Kind B** (per-map launch RPM for 2-map / 4-map tunes, `00 03 37`–`00 03 47`) — **both confirmed on a real 2020 WRX**.
+  - **2013–2020 Manual BRZ / FR-S / 86 *(Beta, untested on a real car)*:** Supports **Kind C** per-map launch RPM over UDS `0x23`/`0x3D` (`000E5700`, `FFF8FF98`, and KEPT RAM).
   - Enforces engine running (`> 500 RPM`), car stopped (`0 mph`), dynamic ECU-reported min/max limits, 50 RPM steps, readback confirmation, and strict code-level address whitelisting.
-- **Read-Only Flex Fuel / Ethanol Content *(Beta)*:**
-  - Auto-detects RayTuned Flex Fuel ROMs via `00 03 30`–`00 03 35` and stays completely hidden on non-flex tunes.
-  - Displays live **Ethanol %**, **Sensor Status** (with 2-second debounced sensor-lost and over-limit warnings), **Ethanol Map Mix %**, **Fuel Added vs E10**, and expandable **Voltage / CAN Slot** details.
+- **Read-Only Flex Fuel / Ethanol Content *(Beta, untested on a real car)*:**
+  - Auto-detects RayTuned Flex Fuel ROMs on **2015–2021 WRX (MT & CVT)** and **2014–2018 Forester XT (CVT)** via `0xA8` (`00 03 30`–`00 03 35`), and on **US 2013–2020 BRZ / FR-S / 86 (MT & AT)** (`ZA1JB01C`, `ZA1JD00C`, `ZA1JF40C`, `ZA1JK00C`, `ZA1JN10C`, `ZA1JN20C`, `ZA1JS10C`, `ZA1JV00C`, `ZA1JB01D`, `ZA1JF00D`, `ZA1JV01D`) via UDS `0x23` (`000EE000` / `FFF8FFB6`). Stays completely hidden on non-flex tunes.
+  - Displays live **Ethanol %**, **Sensor Status** (with 2-second debounced sensor-lost and over-limit warnings), **Ethanol Map Mix %**, **Fuel Added vs E10**, and expandable **Voltage / CAN Slot (or CAN Box status on BRZ/86)** details.
   - Logs all 6 channels on the slower `0xF300` overflow poll so they never take a 100 Hz fast-logging slot.
 
 ### Performance & Diagnostics
@@ -102,7 +103,7 @@
 
 - **Wired USB Required for Flashing:** ROM writes and recovery flashes are strictly blocked over Bluetooth — a dropped wireless packet mid-erase will never be risked.
 - **Pre-Flight Protections:** Every flash verifies engine off (`≤ 50 RPM`), battery voltage (`≥ 12.0 V`), ECU family identity (`0x6000` marker on normal write), ROM size, plaintext validity, and checksums before erasing a single byte.
-- **Strict RAM Write Whitelisting:** Service `0xB8` writes are hard-coded in [LaunchRpm.kt](app/src/main/java/com/raytunes/protocol/LaunchRpm.kt) to **only** allow the detected Launch Control addresses (`00 03 48`–`49` for Kind A, `00 03 40`–`47` for Kind B) — never arbitrary ECU RAM. Flex Fuel (`00 03 30`–`35`) is strictly read-only.
+- **Strict RAM Write Whitelisting:** Service `0xB8` writes (WRX) and `0x3D` writes (BRZ/86) are hard-coded in [LaunchRpm.kt](app/src/main/java/com/raytunes/protocol/LaunchRpm.kt) to **only** allow the detected Launch Control addresses (`00 03 48`–`49` for Kind A, `00 03 40`–`47` for Kind B, `KEPT + 4..11` for Kind C) — never arbitrary ECU RAM. Flex Fuel (`00 03 30`–`35` / `000EE000` / `FFF8FFB6`) is strictly read-only.
 - **Zero ROMs Shipped:** No copyrighted factory ROM images are included in the app or repository (`*.bin`, `*.hex`, `*.rom` are git-ignored).
 - **Privacy First:** Shared CSV logs strip the VIN from `.meta.json`, and diagnostic reports mask the VIN.
 

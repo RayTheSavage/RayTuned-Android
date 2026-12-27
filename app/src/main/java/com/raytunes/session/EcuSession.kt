@@ -3,12 +3,15 @@ package com.raytunes.session
 import com.raytunes.diagnostics.ClearResult
 import com.raytunes.diagnostics.DiagnosticReport
 import com.raytunes.diagnostics.Diagnostics
+import com.raytunes.params.EcuIdTable
+import com.raytunes.params.EcuMatch
 import com.raytunes.params.ParamSource
 import com.raytunes.params.Parameter
 import com.raytunes.params.SsmAddressBook
 import com.raytunes.params.StandardParams
 import com.raytunes.protocol.EcuClient
 import com.raytunes.protocol.FlexFuelParams
+import com.raytunes.protocol.LaunchControlKind
 import com.raytunes.protocol.IsoTpException
 import com.raytunes.protocol.IsoTpTiming
 import com.raytunes.protocol.Obd2
@@ -434,21 +437,39 @@ class EcuSession(val link: EcuLink) {
     /** Which address the ECU answers mode 22 on, once found. */
     val mode22Route: String? get() = if (mode22Lazy.isInitialized()) mode22.routeName else null
 
+    /** Calibration ID -> stock ECU ID table (`assets/ecu-ids.csv`), set before [identify]. */
+    var ecuIdTable: EcuIdTable = EcuIdTable.EMPTY
+
+    /** Result of matching this car against [subUdsDefinitions] in [availableParams]. */
+    @Volatile var ecuMatch: EcuMatch? = null
+        private set
+
     /** True only after [com.raytunes.protocol.FlexFuel.detect] confirmed flex fuel on this connection. */
     @Volatile var flexFuelSupported: Boolean = false
 
     fun availableParams(): List<Parameter> {
         val supported = info?.supportedPids ?: return emptyList()
         val standard = StandardParams.all.filter { StandardParams.isAvailable(it, supported, info?.romId, info?.calId) }
-        // SUBUDS values are matched by ECU ID: the SSM ROM ID (2015–2021) or, when that handshake never
-        // answered (same car era) or on a 2022+ car with no SSM at all, the 5-byte ID UDS 22 F182 gives.
-        val ram = when {
-            info?.isSubaruEcu == true || info?.udsEcuId != null -> SubUdsDefinitions.forEcu(subUdsDefinitions, info?.romId ?: info?.udsEcuId)
-            else -> emptyList()
+        // SUBUDS values are matched by ECU ID (or by calibration ID when a tune shifted the ECU ID).
+        val match = when {
+            info?.isSubaruEcu == true || info?.udsEcuId != null -> EcuMatch.find(
+                subUdsDefinitions,
+                ecuIdTable,
+                info?.romId ?: info?.udsEcuId,
+                info?.calId,
+            )
+            else -> null
+        }
+        ecuMatch = match
+        val ram = if (match != null && match.found) {
+            SubUdsDefinitions.forEcu(subUdsDefinitions, match.ecuId)
+        } else {
+            emptyList()
         }
         // Only add flex fuel SUBUDS channels when flex fuel passed detection AND normal SUBUDS
         // channels exist (so filterLoggingParams never hides standard channels).
-        val flexParams = if (flexFuelSupported && ram.isNotEmpty()) FlexFuelParams.all else emptyList()
+        val isBrz = LaunchControlKind.isBrzPlatform(info?.vehicle?.platform, info?.calId)
+        val flexParams = if (flexFuelSupported && ram.isNotEmpty()) FlexFuelParams.forPlatform(isBrz) else emptyList()
         val mode22Params = when (info?.vehicle?.platform) {
             Platform.WRX_VB -> Fa24Dids.params(fa24Dids)
             Platform.WRX_VA, Platform.WRX_VA_LATE, Platform.FORESTER_XT_SJ, Platform.LEVORG_VM -> Fa24Dids.paramsGeneric(fa24Dids)

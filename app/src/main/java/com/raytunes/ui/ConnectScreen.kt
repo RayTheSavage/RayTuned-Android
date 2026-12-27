@@ -288,18 +288,34 @@ private fun ConnectedHeroCard(state: UiState, onDisconnect: () -> Unit) {
 
             if (info != null) {
                 val vehicle = info.vehicle
+                val match = state.ecuMatch
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        vehicle.name,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = RayColors.TextPrimary,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            vehicle.name,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = RayColors.TextPrimary,
+                        )
+                        if (match != null && match.note.isNotEmpty()) {
+                            StatusPill(match.note, RayColors.Blue, RayColors.BlueDim)
+                        }
+                    }
                     Text(
                         vehicle.platform.supportNote,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (vehicle.tuningSupported) RayColors.Green else RayColors.TextSecondary,
                     )
+                    if (match != null && !match.found && info.isSubaruEcu) {
+                        Text(
+                            match.whyStandard,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RayColors.Amber,
+                        )
+                    }
                 }
 
                 HorizontalDivider(color = RayColors.BorderSubtle)

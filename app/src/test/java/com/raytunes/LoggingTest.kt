@@ -40,12 +40,35 @@ class LoggingTest {
         // LF75300H was traced in full: final duty FFF8B3C8, target boost FFF8B3C0 (SSM uses the low 24 bits).
         assertEquals(0xF8B3C8, book.address("4A10C0D007", "wgdc", "LF75300H"))
         assertEquals(0xF8B3C0, book.address(null, "targetBoost", "LF75300H"))
-        assertEquals(0xF8BA1A, book.address(null, "wgdcInitial", "LF79100P"))
+        assertEquals(0xF8BA18, book.address(null, "wgdcInitial", "LF79100P"))
         assertEquals(0xF8A776, book.address(null, "wgdcInitial", "LV9N101F"))
         assertEquals(null, book.address(null, "wgdc", "LF99999X"))
         assertEquals(null, book.address(null, "fbkc", "LF75300H")) // knock values not mapped yet
         // Target boost decoding: raw 25000 = 107.9 kPa abs -> about 0.95 psi gauge.
         assertEquals(((25000 + 3404) / 256.0 - 101.325) * 0.145038, com.raytunes.params.StandardParams.targetBoostPsi(25000), 1e-9)
+    }
+
+    @Test
+    fun boostBlockMatchesSubUdsLoggerAddresses() {
+        val table = com.raytunes.params.EcuIdTable.parse(File("src/main/assets/ecu-ids.csv").readText())
+        val defs = File("src/main/assets/DIT_Logger_SUBUDS.xml").inputStream().use {
+            com.raytunes.params.SubUdsDefinitions.parse(it)
+        }
+        val targetBoostDef = defs.first { it.id == "L11" || it.id == "E6" }
+        val wgdcDef = defs.first { it.id == "L13" }
+        val book = com.raytunes.params.SsmAddressBook
+        var checked = 0
+        for (cal in book.boostBlock.keys) {
+            val ecuId = table.forCalibration(cal)?.takeIf { it.isNotEmpty() } ?: continue
+            val xmlTb = targetBoostDef.addresses[ecuId]?.first ?: continue
+            val xmlWgdc = wgdcDef.addresses[ecuId]?.first ?: continue
+            val bookTb = book.address(null, "targetBoost", cal)!!.toLong() or 0xFF000000L
+            val bookWgdc = book.address(null, "wgdc", cal)!!.toLong() or 0xFF000000L
+            assertEquals("$cal ($ecuId) targetBoost", xmlTb, bookTb)
+            assertEquals("$cal ($ecuId) wgdc", xmlWgdc, bookWgdc)
+            checked++
+        }
+        assertTrue("Expected to cross-check boostBlock entries against DIT_Logger_SUBUDS.xml, got $checked", checked >= 10)
     }
 
     @Test

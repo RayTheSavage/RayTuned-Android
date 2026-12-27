@@ -2,10 +2,12 @@ package com.raytunes
 
 import com.raytunes.protocol.LaunchControlKind
 import com.raytunes.protocol.LaunchRpm
+import com.raytunes.protocol.LaunchRpmBrz
 import com.raytunes.protocol.LaunchRpmException
 import com.raytunes.protocol.LaunchRpmMaps
 import com.raytunes.sim.LaunchControlMode
 import com.raytunes.sim.SimulatedEcu
+import com.raytunes.vehicle.Platform
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -211,5 +213,154 @@ class LaunchRpmTest {
             }
         }
         assertTrue("Must not write on invalid map or out-of-range RPM", written.isEmpty())
+    }
+
+    @Test
+    fun `Kind C BRZ matches every Section 10 emulator truth-table row and alternate KEPT addresses`() = runBlocking {
+        val ecu = SimulatedEcu(
+            launchMode = LaunchControlMode.BRZ_PER_MAP,
+            launchMapCount = 4,
+            activeLaunchMap = 1,
+            brzKeptAddr = 0xFFF81D70L,
+            brzEngineRunning = true,
+            brzStartsOnLastMap = true,
+        )
+        val sidsSent = mutableSetOf<Int>()
+        val writtenAddrs = mutableListOf<Long>()
+        val req: suspend (ByteArray) -> ByteArray = { r ->
+            val sid = r[0].toInt() and 0xFF
+            sidsSent += sid
+            if (sid == 0x3D) {
+                writtenAddrs += ((r[2].toLong() and 0xFF) shl 24) or
+                    ((r[3].toLong() and 0xFF) shl 16) or
+                    ((r[4].toLong() and 0xFF) shl 8) or
+                    (r[5].toLong() and 0xFF)
+            }
+            ecu.handle(r)
+        }
+        val lc = LaunchRpmBrz(request = req, pauseMs = {})
+
+        // Auto-detect on BRZ_GEN1 / ZA1* picks Kind C ONLY and NEVER sends 0xA8 or 0xB8.
+        val detected = LaunchControlKind.detect(req, pauseMs = {}, platform = Platform.BRZ_GEN1, calId = "ZA1JV00C")
+        assertTrue(detected is LaunchControlKind.BrzPerMap)
+        assertFalse("BRZ must never receive 0xA8", 0xA8 in sidsSent)
+        assertFalse("BRZ must never receive 0xB8", 0xB8 in sidsSent)
+
+        // 1. Nothing set, map 1 -> 4,000 RPM, ROMs 4000/4200/4400/4600, startsOnLastMap = true.
+        val f1 = lc.read()!!
+        assertEquals(0xFFF81D70L, f1.kept)
+        assertTrue(f1.startsOnLastMap)
+        assertEquals(1, f1.state.map)
+        assertEquals(4000, f1.state.nowRpm)
+        assertEquals(listOf(4000, 4200, 4400, 4600), (1..4).map { f1.state.romRpm(it) })
+
+        // 2. Driver switches to map 2 -> 4,200 RPM.
+        ecu.activeLaunchMap = 2
+        val f2 = lc.read()!!
+        assertEquals(2, f2.state.map)
+        assertEquals(4200, f2.state.nowRpm)
+
+        // 3. Set map 2 to 4,500 RPM (writes FFF81D76 len 2 = 5A A5) -> 4,500 on map 2.
+        val fSet2 = lc.set(2, 4500)
+        assertEquals(4500, fSet2.state.phoneRpm(2))
+        assertEquals(4500, fSet2.state.nowRpm)
+        assertEquals(0xFFF81D76L, writtenAddrs.last())
+
+        // 4. Switch back to map 1 -> 4,000, map 2 keeps 4,500.
+        ecu.activeLaunchMap = 1
+        val fBack1 = lc.read()!!
+        assertEquals(4000, fBack1.state.nowRpm)
+        assertEquals(4500, fBack1.state.phoneRpm(2))
+
+        // 5. Set all 4 maps: 3,000, 3,200, 5,000, 5,500.
+        lc.set(1, 3000)
+        lc.set(2, 3200)
+        lc.set(3, 5000)
+        val fAll = lc.set(4, 5500)
+        assertEquals(listOf(3000, 3200, 5000, 5500), (1..4).map { fAll.state.phoneRpm(it) })
+        assertEquals(3000, fAll.state.nowRpm)
+
+        // 6. Direct out-of-range (27 D8, 79 86) and wrong check (46 01) on map 2 -> ECU falls back to 4,200.
+        ecu.activeLaunchMap = 2
+        for ((v, c) in listOf(0x27 to 0xD8, 0x79 to 0x86, 0x46 to 0x01)) {
+            ecu.handle(byteArrayOf(0x3D, 0x14, 0xFF.toByte(), 0xF8.toByte(), 0x1D, 0x76, 0x02, v.toByte(), c.toByte()))
+            val r = lc.read()!!
+            assertNull(r.state.phoneRpm(2))
+            assertEquals(4200, r.state.nowRpm)
+        }
+
+        // 7. Engine off -> now = 0, map = 0; phone values stay.
+        ecu.brzEngineRunning = false
+        val fOff = lc.read()!!
+        assertEquals(0, fOff.state.map)
+        assertEquals(0, fOff.state.now)
+        assertEquals(3000, fOff.state.phoneRpm(1))
+        ecu.brzEngineRunning = true
+
+        // 8. 8,000 RPM (>= 0x9500) in ROM on map 1 -> off even with 3,000 stored there.
+        ecu.brzMapRomRaw[0] = 0xA000 // 8,000 * 5.12
+        ecu.activeLaunchMap = 1
+        val fMapOff = lc.read()!!
+        assertTrue(fMapOff.state.off(1))
+        assertNull(fMapOff.state.nowRpm)
+        assertNull(fMapOff.state.rpm(1))
+        ecu.brzMapRomRaw[0] = 0x5000
+
+        // 9. Attempt to write ECU's own mark at FFF81D7C -> refused (7F 3D 33).
+        val markRefusal = ecu.handle(byteArrayOf(0x3D, 0x14, 0xFF.toByte(), 0xF8.toByte(), 0x1D, 0x7C, 0x01, 0x00))
+        assertEquals(0x7F, markRefusal[0].toInt() and 0xFF)
+        assertEquals(0x3D, markRefusal[1].toInt() and 0xFF)
+        assertEquals(0x33, markRefusal[2].toInt() and 0xFF)
+
+        // 10. Reset all maps -> all phone overrides cleared.
+        val fReset = lc.resetAll()
+        assertEquals(listOf(null, null, null, null), (1..4).map { fReset.state.phoneRpm(it) })
+
+        // Every write sent by LaunchRpmBrz was strictly inside KEPT + 4..KEPT + 10.
+        assertTrue(writtenAddrs.all { it in 0xFFF81D74L..0xFFF81D7AL })
+
+        // 11. Alternate KEPT addresses (2015-2017: FFF820B0, 2013-2014: FFF81EB0) work identically.
+        for (altKept in listOf(0xFFF820B0L, 0xFFF81EB0L)) {
+            val altEcu = SimulatedEcu(launchMode = LaunchControlMode.BRZ_PER_MAP, brzKeptAddr = altKept, brzStartsOnLastMap = false)
+            val altLc = LaunchRpmBrz(request = { altEcu.handle(it) }, pauseMs = {})
+            val res = altLc.set(1, 3500)
+            assertEquals(altKept, res.kept)
+            assertFalse(res.startsOnLastMap)
+            assertEquals(3500, res.state.phoneRpm(1))
+        }
+    }
+
+    @Test
+    fun `Kind C BRZ without option (locked or unlocked) returns null and never writes, and WRX never gets 23 or 3D`() = runBlocking {
+        // Locked BRZ without option (7F 23 33) AND unlocked BRZ without option (all FF at 000E5700).
+        for (unlocked in listOf(false, true)) {
+            val brzNoOpt = SimulatedEcu(launchMode = LaunchControlMode.BRZ_NONE, brzUnlockedWithoutOption = unlocked)
+            var wrote = false
+            val req: suspend (ByteArray) -> ByteArray = { r ->
+                if ((r[0].toInt() and 0xFF) == 0x3D) wrote = true
+                brzNoOpt.handle(r)
+            }
+            val detected = LaunchControlKind.detect(req, pauseMs = {}, platform = Platform.BRZ_GEN1, calId = "ZA1JB01C")
+            assertTrue(detected is LaunchControlKind.Unsupported)
+            try {
+                LaunchRpmBrz(req, pauseMs = {}).set(1, 4000)
+                error("Expected LaunchRpmException")
+            } catch (_: LaunchRpmException) {
+                // expected
+            }
+            assertFalse("Must never write 0x3D on BRZ without option (unlocked=$unlocked)", wrote)
+        }
+
+        // WRX must NEVER receive 0x23 or 0x3D from LaunchControlKind.detect.
+        val wrxEcu = SimulatedEcu(launchMode = LaunchControlMode.PER_MAP)
+        val wrxSids = mutableSetOf<Int>()
+        LaunchControlKind.detect(
+            request = { r -> wrxSids += (r[0].toInt() and 0xFF); wrxEcu.handle(r) },
+            pauseMs = {},
+            platform = Platform.WRX_VA_LATE,
+            calId = "LF9G002T",
+        )
+        assertFalse("WRX must never receive 0x23", 0x23 in wrxSids)
+        assertFalse("WRX must never receive 0x3D", 0x3D in wrxSids)
     }
 }

@@ -100,10 +100,12 @@ Other Subarus (Forester NA,      Various                  OBD-II     No         
   dialogs (green >= 12.0V, amber < 12.0V, red < 11.5V)
 - Post-Flash Key-Cycle Popup with ignition-cycle instructions
 - On-the-fly Launch Control RPM adjustment in RAM (15-21 manual WRX ROMs:
-  Kind A single-value confirmed on 2020 WRX + Kind B per-map beta, 50 RPM
-  steps, no reflash required)
+  Kind A single-value & Kind B per-map — both confirmed on 2020 WRX;
+  13-20 manual BRZ / FR-S / 86: Kind C per-map, beta, untested on a real car;
+  50 RPM steps, no reflash required)
 - Read-only Flex Fuel / Ethanol Content telemetry & 6 SUBUDS logging channels
-  (beta, 15-21 manual WRX ROMs with Flex Fuel enabled)
+  (beta, untested on a real car: 15-21 WRX MT/CVT, 14-18 Forester XT CVT,
+  and US 13-20 BRZ / FR-S / 86 MT/AT ROMs with Flex Fuel enabled)
 - FastECU-compatible bench + automatic in-car module quieting/waking &
   Boot-Loop Recovery Flash
 
