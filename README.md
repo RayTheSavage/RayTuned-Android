@@ -44,6 +44,7 @@
 - **Hybrid UDS `0x2A` + `0x22` Fast Logging:** Streams priority transient channels (RPM, Boost, Knock, Timing, Throttle) at **100 Hz CAN resolution** (10 ms) with concurrent **50 ms overflow polling** for temps, trims, and DAM.
 - **Clean, Honest Telemetry:** Automatically deduplicates unchanged ECU RAM frames so CSV logs stay compact and sample rates reflect true unique ECU updates.
 - **Accessport-Style OLED Gauges:** Switch between **2-Col**, **3-Col**, and **Big-6** layouts with live **Min / Max peak hold**, one-tap **Reset**, and alert coloring for Knock, DAM, Boost, and Coolant Temp.
+- **Your Units:** Pick °F / °C, psi / bar / x100 kPa / kPa, mph / km/h, ft-lb / Nm, and mi / km under **Units**, or tap a gauge to switch on the fly. Logs keep their original units.
 - **23-Channel Pro Tuner Defaults:** Curated defaults out of the box (turbo defaults for WRX/FXT/Levorg; NA defaults for BRZ/FR-S/86). Custom gauge edits persist cleanly across restarts.
 - **Built-in Log Tools:** Export RomRaider/Datazap/MegaLogViewer-compatible CSVs (VIN stripped on share), view interactive multi-panel **Log Charts**, run automated **Log Checks** (knock, AFR, boost overshoot), and update SUBUDS definitions directly from GitHub in one tap.
 

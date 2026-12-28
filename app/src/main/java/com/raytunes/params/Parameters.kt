@@ -34,6 +34,30 @@ class Parameter(
 ) {
     val columnHeader: String get() = "$name ($unit)"
     fun format(value: Double): String = String.format(Locale.US, "%.${decimals}f", value)
+
+    /** Null when there is no other unit to show this in. Values are always decoded, logged and checked in [unit]. */
+    val sourceUnit: SourceUnit? = SourceUnit.of(unit)
+
+    /** [unit], or the one chosen in [units]. */
+    fun shownUnit(units: Map<Quantity, DisplayUnit>): String {
+        val source = sourceUnit ?: return unit
+        val to = units[source.unit.quantity] ?: return unit
+        return source.label(to)
+    }
+
+    /** [value] in the unit [shownUnit] names. */
+    fun shown(value: Double, units: Map<Quantity, DisplayUnit>): String {
+        val source = sourceUnit ?: return format(value)
+        val to = units[source.unit.quantity] ?: return format(value)
+        return String.format(Locale.US, "%.${source.decimals(decimals, to)}f", source.convert(value, to))
+    }
+
+    /** [units] after a tap on this gauge: the next one for its quantity. */
+    fun nextUnits(units: Map<Quantity, DisplayUnit>): Map<Quantity, DisplayUnit> {
+        val own = sourceUnit?.unit ?: return units
+        return units + (own.quantity to (units[own.quantity] ?: own).next())
+    }
+
     fun sourceLabel(): String = when (val s = source) {
         is ParamSource.Obd -> "OBD2 PID 0x%02X".format(s.pid)
         is ParamSource.SubUds -> "Subaru RAM 0x%08X (SUBUDS)".format(s.address)
