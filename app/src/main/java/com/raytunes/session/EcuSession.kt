@@ -56,8 +56,8 @@ data class EcuInfo(
      */
     val udsEcuId: String? = null,
 ) {
-    /** The car, worked out automatically from the VIN. */
-    val vehicle: Vehicle get() = VehicleDetector.detect(vin)
+    /** The car, worked out automatically from the VIN (falling back to CalID on blank/non-USDM VINs). */
+    val vehicle: Vehicle get() = VehicleDetector.detect(vin, calId)
 
     /**
      * Subaru memory reads (calibration ID, logging values) only go to a Subaru: the ECU must answer

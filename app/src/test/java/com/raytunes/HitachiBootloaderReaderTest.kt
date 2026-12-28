@@ -207,8 +207,9 @@ class HitachiBootloaderReaderTest {
 
     @Test
     fun blankVinTwoMbReadWithABadChecksumIsNotTakenAsComplete() = runBlocking {
+        // Unrecognised CalID + blank VIN exercises the unknown-size 2 MB boundary probe: a bad checksum must still fail.
         val rom = validWrx2MbRom().also { it[0x50000] = (it[0x50000] + 1).toByte() }
-        val session = EcuSession(FakeHitachi(rom, calId = "LF75301K", vin = "00000000000000000", ecuId = "A669B07007"))
+        val session = EcuSession(FakeHitachi(rom, calId = "LV99999X", vin = "00000000000000000", ecuId = "A669B07007"))
         session.connect()
         try {
             HitachiBootloaderReader.read(session)
@@ -216,6 +217,22 @@ class HitachiBootloaderReaderTest {
         } catch (e: RomReadException) {
             assertEquals(0x200000, e.address)
         }
+    }
+
+    @Test
+    fun blankVinFallsBackToCalIdForPlatformAndName() {
+        val admWrx = com.raytunes.vehicle.VehicleDetector.detect("00000000000000000", "LF75301K")
+        assertEquals(com.raytunes.vehicle.Platform.WRX_VA, admWrx.platform)
+        assertTrue(admWrx.tuningSupported)
+
+        val fffWrx20 = com.raytunes.vehicle.VehicleDetector.detect("FFFFFFFFFFFFFFFFF", "LF9G002T")
+        assertEquals(com.raytunes.vehicle.Platform.WRX_VA_LATE, fffWrx20.platform)
+
+        val blankBrz = com.raytunes.vehicle.VehicleDetector.detect(null, "ZA1JV00C")
+        assertEquals(com.raytunes.vehicle.Platform.BRZ_GEN1, blankBrz.platform)
+
+        val admVinWrx = com.raytunes.vehicle.VehicleDetector.detect("JF1VAGK83GG012345", null)
+        assertEquals(com.raytunes.vehicle.Platform.WRX_VA, admVinWrx.platform)
     }
 
     @Test

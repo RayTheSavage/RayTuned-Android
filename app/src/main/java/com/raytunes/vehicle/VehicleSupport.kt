@@ -83,19 +83,38 @@ object VehicleDetector {
         'R' to 2024, 'S' to 2025, 'T' to 2026, 'V' to 2027,
     )
 
-    fun detect(vin: String?): Vehicle {
-        // Some ECUs report a VIN of zeros: that names no car, so it must not read as a non-Subaru one.
-        if (vin == null || vin.length != 17 || vin.all { it == '0' }) return Vehicle(Platform.UNKNOWN, null, "Unknown vehicle")
+    private val FA20_2MB_PREFIXES = listOf("LV9N", "LF75", "LF76", "LF78", "LF79", "LF9C")
+    private val FA20_25MB_PREFIXES = listOf("LF9D", "LF9E", "LF9F", "LF9G", "LF9H", "LF9J", "LF9K", "LF9L")
+
+    /**
+     * Identifies the car from its VIN, falling back to [calId] (OBD-II `09 04`) when the VIN is
+     * missing, blank/placeholder (`0000...`, `FFFF...`, spaces), or an unrecognised Subaru VIN
+     * (common on ADM/JDM/EDM/SG Subarus).
+     */
+    fun detect(vin: String?, calId: String? = null): Vehicle {
+        val fromVin = detectFromVin(vin)
+        if (fromVin.platform != Platform.UNKNOWN && fromVin.platform != Platform.OTHER_SUBARU) return fromVin
+        val fromCal = detectFromCalId(calId, fromVin.year)
+        return fromCal ?: fromVin
+    }
+
+    private fun detectFromVin(vin: String?): Vehicle {
+        // Some non-USDM ECUs report all zeros, all Fs, or spaces as a blank VIN: treat as missing.
+        if (vin == null || vin.length != 17 || vin.all { it == '0' || it == 'F' || it == 'f' || it == ' ' }) {
+            return Vehicle(Platform.UNKNOWN, null, "Unknown vehicle")
+        }
         val v = vin.uppercase()
         val year = YEARS[v[9]]
         val y = year?.let { "$it " } ?: ""
         val subaru = v.startsWith("JF1") || v.startsWith("JF2") || v.startsWith("4S3") || v.startsWith("4S4")
         val line = v.substring(3, 5)
+        // USDM VA WRX has '1' at pos 6; ADM/EDM VA WRX commonly has 'G' (2.0T) or 'F'. '2' is STI.
+        val isVaWrx = line == "VA" && (v[5] == '1' || v[5] == 'G' || v[5] == 'F')
 
         return when {
-            subaru && line == "VA" && v[5] == '1' && year in 2015..2018 ->
+            subaru && isVaWrx && year in 2015..2018 ->
                 Vehicle(Platform.WRX_VA, year, "${y}Subaru WRX")
-            subaru && line == "VA" && v[5] == '1' && year in 2019..2021 ->
+            subaru && isVaWrx && year in 2019..2021 ->
                 Vehicle(Platform.WRX_VA_LATE, year, "${y}Subaru WRX")
             subaru && line == "VA" && v[5] == '2' && year in 2015..2021 ->
                 Vehicle(Platform.WRX_STI_VA, year, "${y}Subaru WRX STI")
@@ -115,6 +134,22 @@ object VehicleDetector {
                 Vehicle(Platform.BRZ_GEN2, year, "${y}Toyota GR86")
             subaru -> Vehicle(Platform.OTHER_SUBARU, year, "${y}Subaru")
             else -> Vehicle(Platform.OTHER, year, "${y}vehicle (VIN ${v.take(3)})")
+        }
+    }
+
+    private fun detectFromCalId(calId: String?, year: Int?): Vehicle? {
+        val id = calId?.trim()?.uppercase()?.ifEmpty { return null } ?: return null
+        val y = year?.let { "$it " } ?: ""
+        return when {
+            FA20_2MB_PREFIXES.any { id.startsWith(it) } ->
+                Vehicle(Platform.WRX_VA, year, "${y}Subaru FA20DIT (2015–2018)")
+            FA20_25MB_PREFIXES.any { id.startsWith(it) } ->
+                Vehicle(Platform.WRX_VA_LATE, year, "${y}Subaru FA20DIT (2019–2021)")
+            id.startsWith("ZA1") ->
+                Vehicle(Platform.BRZ_GEN1, year, "${y}Subaru BRZ / FR-S / 86")
+            id.startsWith("LHB") ->
+                Vehicle(Platform.WRX_VB, year, "${y}Subaru WRX (2022+)")
+            else -> null
         }
     }
 }
