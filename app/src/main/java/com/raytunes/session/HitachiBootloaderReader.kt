@@ -69,9 +69,17 @@ object HitachiBootloaderReader {
             throw RomReadException("Couldn't unlock this ECU to read it: ${e.message}")
         }
 
-        val size = minOf(romSize(session.info?.vehicle?.platform, session.info?.vehicle?.year), maxLength)
+        val platform = session.info?.vehicle?.platform
+        val size = minOf(romSize(platform, session.info?.vehicle?.year), maxLength)
         val rom = ByteArray(size)
+        // An unrecognised car (a blank VIN, say) is read as 2.5 MB, but it may be a 2 MB SH72543R. Blocks
+        // never cross 0x200000, so such an ECU refuses only the read past its end (handled below). A car
+        // the VIN identifies has a known size, so a refusal there stays an error.
+        val twoMb = RomLayouts.FA20DIT_HITACHI_2MB
+        val sizeIsAGuess = platform == null || platform == Platform.UNKNOWN || platform == Platform.OTHER_SUBARU
+        val mayEndAt2Mb = sizeIsAGuess && size > twoMb.size
         var blockSize = BLOCK
+        fun blockLength(at: Int) = minOf(blockSize, size - at, if (mayEndAt2Mb && at < twoMb.size) twoMb.size - at else Int.MAX_VALUE)
         var a = 0
         var lastProgressAt = 0
         var lastKeepAlive = System.currentTimeMillis()
@@ -105,7 +113,7 @@ object HitachiBootloaderReader {
                     runCatching { UdsFlash.testerPresent(ecu) }
                     lastKeepAlive = now
                 }
-                var n = minOf(blockSize, size - a)
+                var n = blockLength(a)
                 var block: ByteArray? = null
                 for (attempt in 0 until 4) {
                     // A short pause lets any half-received answer drain before asking again.
@@ -122,11 +130,17 @@ object HitachiBootloaderReader {
                     // Big blocks keep failing: step down (4080 -> 1024 -> 128) for the rest of this read.
                     if (attempt == 1 && blockSize > SMALL_BLOCK) {
                         blockSize = if (blockSize > BLOCK) BLOCK else SMALL_BLOCK
-                        n = minOf(blockSize, size - a)
+                        n = blockLength(a)
                         onSmallerBlocks()
                     }
                 }
                 if (block == null) {
+                    // Refused right at 0x200000, with a whole 2 MB ROM read: the ECU is a 2 MB SH72543R.
+                    if (mayEndAt2Mb && a == twoMb.size && twoMb.checksum.isValid(rom.copyOf(a))) {
+                        onNote("This ECU's ROM ends at 2 MB (SH72543R); its built-in checksum checks out.")
+                        onProgress(1.0)
+                        return rom.copyOf(a)
+                    }
                     throw RomReadException(
                         "The ECU stopped answering at address 0x%06X. Check the connection and try again.".format(a),
                         address = a, partial = rom.copyOf(a),
