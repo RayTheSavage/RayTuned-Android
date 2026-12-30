@@ -25,7 +25,9 @@ import com.raytunes.diagnostics.DiagnosticReport
 import com.raytunes.diagnostics.Diagnostics
 import com.raytunes.logging.DataLogger
 import com.raytunes.logging.LogWriter
+import com.raytunes.params.DisplayUnit
 import com.raytunes.params.Parameter
+import com.raytunes.params.Quantity
 import com.raytunes.params.StandardParams
 import com.raytunes.session.DensoSh72531Flasher
 import com.raytunes.session.EcuInfo
@@ -259,6 +261,10 @@ data class UiState(
     val available: List<Parameter> = emptyList(),
     /** Values shown on the Live screen (and logged), in the user's chosen order. */
     val selectedOrder: List<String> = emptyList(),
+    /** Units the Live screen starts with, from its Units setting; a quantity that is not here is shown as decoded. */
+    val defaultUnits: Map<Quantity, DisplayUnit> = emptyMap(),
+    /** Units the Live screen shows now: the defaults, until a tap on a card changes one. */
+    val units: Map<Quantity, DisplayUnit> = emptyMap(),
     val live: Map<String, Double> = emptyMap(),
     /** Lowest and highest value seen since connecting (or since Reset). */
     val liveMin: Map<String, Double> = emptyMap(),
@@ -385,6 +391,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         const val KEY_LIVE_ORDER = "live_order"
         const val KEY_BT_ADDRESS = "bt_address"
         const val KEY_TRANSPORT = "transport"
+        const val KEY_LIVE_UNITS = "live_units"
     }
 
     init {
@@ -394,6 +401,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.getString(KEY_TRANSPORT, null)
             ?.let { name -> TransportChoice.entries.firstOrNull { it.name == name } }
             ?.let { choice -> _state.update { it.copy(transport = choice) } }
+        prefs.getStringSet(KEY_LIVE_UNITS, null)?.let { names ->
+            val units = DisplayUnit.entries.filter { it.name in names }.associateBy { it.quantity }
+            _state.update { it.copy(defaultUnits = units, units = units) }
+        }
         refreshBluetooth()
         viewModelScope.launch(Dispatchers.IO + crashGuard) {
             reloadDefinitions(null)
@@ -2715,6 +2726,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun setOrder(change: (List<String>) -> List<String>) {
         _state.update { it.copy(selectedOrder = change(it.selectedOrder)) }
         prefs.edit().putString(KEY_LIVE_ORDER, _state.value.selectedOrder.joinToString(",")).apply()
+    }
+
+    /** Shows [p], and every other value of the same quantity, in the next unit until the app closes. */
+    fun showNextUnit(p: Parameter) {
+        _state.update { it.copy(units = p.nextUnits(it.units)) }
+    }
+
+    /** Saves [unit] as the default for its quantity and shows it; null goes back to the unit as decoded. */
+    fun setDefaultUnit(quantity: Quantity, unit: DisplayUnit?) {
+        _state.update {
+            if (unit == null) {
+                it.copy(defaultUnits = it.defaultUnits - quantity, units = it.units - quantity)
+            } else {
+                it.copy(defaultUnits = it.defaultUnits + (quantity to unit), units = it.units + (quantity to unit))
+            }
+        }
+        prefs.edit().putStringSet(KEY_LIVE_UNITS, _state.value.defaultUnits.values.map { it.name }.toSet()).apply()
     }
 
     private fun loadSavedOrder(): List<String> =

@@ -22,7 +22,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -61,7 +63,9 @@ import com.raytunes.ConnectionState
 import com.raytunes.FlexFuelState
 import com.raytunes.MainViewModel
 import com.raytunes.UiState
+import com.raytunes.params.DisplayUnit
 import com.raytunes.params.Parameter
+import com.raytunes.params.Quantity
 import com.raytunes.protocol.FlexFuel
 
 private enum class GaugeDensity(val label: String, val columns: Int) {
@@ -124,7 +128,7 @@ private fun gaugeTone(param: Parameter, value: Double?): GaugeTone {
             value >= 15.5 -> GaugeTone(RayColors.Blue, RayColors.Blue, RayColors.Border)
             else -> defaultTone
         }
-        // Coolant Temperature (°F)
+        // Coolant Temperature (°F, as decoded: the chosen unit changes only the text shown)
         param.id in setOf("subuds_J02", "subuds_P2", "subuds_DF405", "coolant") || name.startsWith("coolant temp") -> when {
             value >= 225.0 -> GaugeTone(RayColors.Red, RayColors.Red, RayColors.Red.copy(alpha = 0.7f))
             value >= 215.0 -> GaugeTone(RayColors.Amber, RayColors.Amber, RayColors.Amber.copy(alpha = 0.65f))
@@ -184,6 +188,7 @@ fun LiveScreen(state: UiState, vm: MainViewModel, onGoToConnect: () -> Unit = {}
     }
 
     var editing by rememberSaveable { mutableStateOf(false) }
+    var choosingUnits by rememberSaveable { mutableStateOf(false) }
     var densityIndex by rememberSaveable { mutableIntStateOf(0) }
     val density = GaugeDensity.entries[densityIndex % GaugeDensity.entries.size]
 
@@ -210,6 +215,12 @@ fun LiveScreen(state: UiState, vm: MainViewModel, onGoToConnect: () -> Unit = {}
                         color = RayColors.Blue,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
+                }
+                TextButton(
+                    onClick = { choosingUnits = true },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text("Units", fontSize = 13.sp, color = RayColors.TextSecondary)
                 }
                 TextButton(
                     onClick = { vm.resetMinMax() },
@@ -256,12 +267,62 @@ fun LiveScreen(state: UiState, vm: MainViewModel, onGoToConnect: () -> Unit = {}
             FlexFuelLiveCard(state.flexFuel)
         }
 
-        if (editing) EditLayout(state, vm) else Gauges(state, density)
+        if (editing) EditLayout(state, vm) else Gauges(state, density, vm::showNextUnit)
+    }
+
+    if (choosingUnits) {
+        UnitsDialog(
+            defaults = state.defaultUnits,
+            onDismiss = { choosingUnits = false },
+            onPick = { quantity, unit -> vm.setDefaultUnit(quantity, unit) },
+        )
     }
 }
 
+/** The saved units. A tap on a gauge changes one only until the app closes. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Gauges(state: UiState, density: GaugeDensity) {
+private fun UnitsDialog(
+    defaults: Map<Quantity, DisplayUnit>,
+    onDismiss: () -> Unit,
+    onPick: (Quantity, DisplayUnit?) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Units") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Quantity.entries.forEach { quantity ->
+                    Text(quantity.label, style = MaterialTheme.typography.labelMedium, color = RayColors.TextSecondary)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = quantity !in defaults,
+                            onClick = { onPick(quantity, null) },
+                            label = { Text("Original") },
+                        )
+                        quantity.units.forEach { unit ->
+                            FilterChip(
+                                selected = defaults[quantity] == unit,
+                                onClick = { onPick(quantity, unit) },
+                                label = { Text(unit.label) },
+                            )
+                        }
+                    }
+                }
+                Text(
+                    "Tap a gauge to switch its unit for now. Logs always keep the original units.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RayColors.TextMuted,
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun Gauges(state: UiState, density: GaugeDensity, onTapUnit: (Parameter) -> Unit) {
     val selectedParams = remember(state.available, state.selectedOrder) { state.selectedParams }
     val shown = if (density == GaugeDensity.BigSix) selectedParams.take(6) else selectedParams
     if (shown.isEmpty()) {
@@ -304,6 +365,7 @@ private fun Gauges(state: UiState, density: GaugeDensity) {
                 modifier = Modifier.fillMaxWidth(),
                 borderColor = tone.borderColor,
                 containerColor = RayColors.Card,
+                onClick = if (p.sourceUnit != null) ({ onTapUnit(p) }) else null,
             ) {
                 Column(
                     Modifier.padding(cardPad),
@@ -330,9 +392,9 @@ private fun Gauges(state: UiState, density: GaugeDensity) {
                         )
                         if (p.unit.isNotBlank()) {
                             Text(
-                                text = p.unit,
+                                text = p.shownUnit(state.units),
                                 style = TabularStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                                color = RayColors.TextMuted,
+                                color = if (p.sourceUnit != null) RayColors.Blue else RayColors.TextMuted,
                                 maxLines = 1,
                             )
                         }
@@ -340,7 +402,7 @@ private fun Gauges(state: UiState, density: GaugeDensity) {
 
                     // Big bold tabular hero readout
                     Text(
-                        text = current?.let { p.format(it) } ?: "--",
+                        text = current?.let { p.shown(it, state.units) } ?: "--",
                         style = TabularStyle.copy(
                             fontSize = valueSize,
                             fontWeight = FontWeight.Bold,
@@ -372,14 +434,14 @@ private fun Gauges(state: UiState, density: GaugeDensity) {
                     // Compact tabular min / max footer
                     Row(Modifier.fillMaxWidth()) {
                         Text(
-                            text = (if (density == GaugeDensity.ThreeCol) "L " else "min ") + (minVal?.let { p.format(it) } ?: "--"),
+                            text = (if (density == GaugeDensity.ThreeCol) "L " else "min ") + (minVal?.let { p.shown(it, state.units) } ?: "--"),
                             style = TabularStyle.copy(fontSize = 10.sp),
                             color = RayColors.TextMuted,
                             maxLines = 1,
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            text = (if (density == GaugeDensity.ThreeCol) "H " else "max ") + (maxVal?.let { p.format(it) } ?: "--"),
+                            text = (if (density == GaugeDensity.ThreeCol) "H " else "max ") + (maxVal?.let { p.shown(it, state.units) } ?: "--"),
                             style = TabularStyle.copy(fontSize = 10.sp),
                             color = RayColors.TextMuted,
                             maxLines = 1,
@@ -451,7 +513,7 @@ private fun EditLayout(state: UiState, vm: MainViewModel) {
                             }
                         }
                         Text(
-                            p.unit,
+                            p.shownUnit(state.units),
                             style = TabularStyle.copy(fontSize = 11.sp),
                             color = RayColors.TextMuted,
                         )
@@ -560,7 +622,7 @@ private fun EditLayout(state: UiState, vm: MainViewModel) {
                                     }
                                 }
                                 Text(
-                                    p.unit,
+                                    p.shownUnit(state.units),
                                     style = TabularStyle.copy(fontSize = 11.sp),
                                     color = RayColors.TextMuted,
                                 )
